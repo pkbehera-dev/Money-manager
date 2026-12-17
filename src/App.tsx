@@ -1,24 +1,30 @@
 import { useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeftRight, Home, MoreHorizontal, PieChart } from 'lucide-react';
-import { db, ensureSystemCategories, processDueRecurring, requestPersistentStorage, type TransactionRecord } from './db/schema';
+import { ArrowLeftRight, BarChart3, Home, MoreHorizontal, Sparkles } from 'lucide-react';
+import { db, ensureSystemCategories, processDueInvestments, processDueRecurring, requestPersistentStorage, type TransactionRecord } from './db/schema';
 import { HomeTab } from './components/HomeTab';
 import { TransactionsTab } from './components/TransactionsTab';
-import { BudgetTab } from './components/BudgetTab';
+import { InsightsView } from './components/InsightsView';
 import { MoreTab, type MoreSection } from './components/MoreTab';
+import { NeroAiTab } from './components/NeroAiTab';
 import { TransactionModal } from './components/TransactionModal';
+import { AccountDetailView } from './components/AccountDetailView';
+import type { AlertActionType } from './utils/alerts';
 
-type TabId = 'home' | 'transactions' | 'budget' | 'more';
+type TabId = 'home' | 'transactions' | 'nero' | 'insights' | 'more';
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [moreSection, setMoreSection] = useState<MoreSection>('menu');
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
 
   useEffect(() => {
     void requestPersistentStorage();
-    void ensureSystemCategories().then(() => processDueRecurring());
+    void ensureSystemCategories()
+      .then(() => processDueRecurring())
+      .then(() => processDueInvestments());
   }, []);
 
   const accounts = useLiveQuery(() => db.accounts.toArray(), [], []);
@@ -41,10 +47,27 @@ export function App() {
     setActiveTab('more');
   };
 
+  const handleAlertAction = (action: AlertActionType) => {
+    if (action === 'pay_emi') goToMoreSection('loans');
+    else if (action === 'update_nav') goToMoreSection('investments');
+    else if (action === 'export_backup') goToMoreSection('settings');
+    else if (action === 'view_budgets') goToMoreSection('budgets');
+    else if (action === 'view_accounts') goToMoreSection('accounts');
+  };
+
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-[#1C1917]">
-      <main className="mx-auto max-w-lg px-4 pt-5">
-        {activeTab === 'home' && (
+    <div className="min-h-dvh bg-[#FAF8F5] text-[#1C1917] overflow-x-hidden">
+      <main className="mx-auto max-w-lg px-4 pt-6">
+        {activeTab === 'home' && selectedAccountId !== null && accounts.find((a) => a.id === selectedAccountId) ? (
+          <AccountDetailView
+            account={accounts.find((a) => a.id === selectedAccountId)!}
+            accounts={accounts}
+            categories={categories}
+            transactions={transactions}
+            onBack={() => setSelectedAccountId(null)}
+            onAddTransaction={openAddTx}
+          />
+        ) : activeTab === 'home' && (
           <HomeTab
             accounts={accounts}
             categories={categories}
@@ -52,6 +75,9 @@ export function App() {
             onOpenAddTx={openAddTx}
             onGoToAccounts={() => goToMoreSection('accounts')}
             onGoToTransactions={() => setActiveTab('transactions')}
+            onGoToBudgets={() => goToMoreSection('budgets')}
+            onSelectAccount={(id) => setSelectedAccountId(id)}
+            onNavigateAlertAction={handleAlertAction}
           />
         )}
 
@@ -65,12 +91,14 @@ export function App() {
           />
         )}
 
-        {activeTab === 'budget' && (
-          <BudgetTab
+        {activeTab === 'nero' && <NeroAiTab />}
+
+        {activeTab === 'insights' && (
+          <InsightsView
+            accounts={accounts}
             categories={categories}
             transactions={transactions}
-            budgets={budgets}
-            onGoToCategories={() => goToMoreSection('categories')}
+            onBack={() => setActiveTab('home')}
           />
         )}
 
@@ -80,19 +108,25 @@ export function App() {
             accounts={accounts}
             categories={categories}
             transactions={transactions}
+            budgets={budgets}
             initialSection={moreSection}
+            onSelectAccount={(id) => {
+              setSelectedAccountId(id);
+              setActiveTab('home');
+            }}
           />
         )}
       </main>
 
       {/* Fixed Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 bg-[#FFFFFF]/95 backdrop-blur-md border-t border-[#E8E3DC] pb-safe">
-        <div className="mx-auto max-w-lg grid grid-cols-4 h-16">
+      <nav className="fixed bottom-0 inset-x-0 z-40 bg-[#FFFFFF]/95 backdrop-blur-md border-t border-[#E8E3DC] pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto max-w-lg grid grid-cols-5 h-16">
           {(
             [
               { id: 'home', label: 'Home', icon: Home },
               { id: 'transactions', label: 'Transactions', icon: ArrowLeftRight },
-              { id: 'budget', label: 'Budget', icon: PieChart },
+              { id: 'nero', label: 'NERO AI', icon: Sparkles },
+              { id: 'insights', label: 'Insights', icon: BarChart3 },
               { id: 'more', label: 'More', icon: MoreHorizontal },
             ] as const
           ).map((tab) => {
@@ -102,7 +136,10 @@ export function App() {
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  if (tab.id === 'more') setMoreSection('menu');
+                  setActiveTab(tab.id);
+                }}
                 className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition ${
                   isActive ? 'text-[#1B4332]' : 'text-[#78716C] hover:text-[#1C1917]'
                 }`}

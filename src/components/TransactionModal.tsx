@@ -9,6 +9,7 @@ import {
   type TransactionType,
 } from '../db/schema';
 import { isValidPositiveAmount, toDecimal } from '../utils/currency';
+import { AmountInput } from './AmountInput';
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -212,16 +213,12 @@ export function TransactionModal({
                 <label className="block text-xs font-medium text-[#78716C] mb-1.5">
                   Amount (₹)
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  inputMode="decimal"
-                  placeholder="0.00"
+                <AmountInput
                   value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
+                  onChange={setAmount}
+                  placeholder="0.00"
                   required
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-xl font-bold tabular-nums focus:outline-none focus:border-[#1B4332]"
+                  className="w-full px-3.5 py-4 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-center text-3xl font-bold focus:outline-none"
                 />
               </div>
 
@@ -324,15 +321,11 @@ export function TransactionModal({
                     <label className="block text-xs font-medium text-[#78716C] mb-1.5">
                       Fees (Optional, ₹)
                     </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      inputMode="decimal"
-                      placeholder="0.00"
+                    <AmountInput
                       value={fee}
-                      onChange={(e) => setFee(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm tabular-nums focus:outline-none focus:border-[#1B4332]"
+                      onChange={setFee}
+                      placeholder="0.00"
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm focus:outline-none"
                     />
                   </div>
                 </>

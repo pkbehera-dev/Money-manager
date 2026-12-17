@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import Decimal from 'decimal.js';
 import { addAmount, subtractAmount, toDecimal } from '../utils/currency';
 
 export type AccountType = 'Bank' | 'Cash' | 'Credit Card' | 'Loan' | 'Others';
@@ -11,6 +12,7 @@ export interface Account {
   type: AccountType;
   last4?: string;
   iconUrl?: string;
+  archived?: boolean;
   balance: string;
   cardLimit?: string;
   statementDay?: number;
@@ -70,6 +72,55 @@ export interface LentBorrowedRecord {
 
 export type RecurringFrequency = 'Daily' | 'Weekly' | 'Monthly' | 'Quarterly' | 'Yearly';
 
+export type InvestmentType = 'Mutual Fund' | 'FD' | 'EPF';
+export type CompoundingFrequency = 'Quarterly' | 'Monthly' | 'Half-Yearly' | 'Yearly';
+
+export interface InvestmentRecord {
+  id?: number;
+  type: InvestmentType;
+  name: string;
+  status?: 'active' | 'closed';
+  investedAmount: string;
+  currentValue: string;
+  balanceAsOf?: string;
+  // Mutual Fund / SIP fields
+  categoryTag?: string;
+  mfMode?: 'SIP' | 'Lumpsum';
+  monthlySipAmount?: string;
+  sipDay?: number;
+  lastAutoSipDate?: string;
+  units?: string;
+  nav?: string;
+  // FD fields
+  interestRate?: string;
+  startDate?: string;
+  tenureMonths?: number;
+  compounding?: CompoundingFrequency;
+  maturityDate?: string;
+  maturityValue?: string;
+  // EPF fields
+  monthlyEmployee?: string;
+  monthlyEmployer?: string;
+  // Shared
+  sourceAccountId?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GoalRecord {
+  id?: number;
+  name: string;
+  icon?: string;
+  targetAmount: string;
+  savedAmount: string;
+  targetDate?: string;
+  linkedAccountId?: number;
+  color?: string;
+  status?: 'active' | 'completed';
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface RecurringRecord {
   id?: number;
   type: TransactionType;
@@ -85,7 +136,7 @@ export interface RecurringRecord {
   createdAt: number;
 }
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 5;
 
 export class MoneyManagerDB extends Dexie {
   accounts!: Table<Account, number>;
@@ -94,6 +145,8 @@ export class MoneyManagerDB extends Dexie {
   budgets!: Table<Budget, number>;
   lentBorrowed!: Table<LentBorrowedRecord, number>;
   recurring!: Table<RecurringRecord, number>;
+  investments!: Table<InvestmentRecord, number>;
+  goals!: Table<GoalRecord, number>;
 
   constructor() {
     super('MoneyManagerDB');
@@ -110,6 +163,14 @@ export class MoneyManagerDB extends Dexie {
       budgets: '++id, &categoryId',
       lentBorrowed: '++id, type, person, date, createdAt',
     });
+    this.version(3).stores({
+      accounts: '++id, name, type, createdAt',
+      categories: '++id, name, type',
+      transactions: '++id, type, categoryId, accountId, toAccountId, date, createdAt',
+      budgets: '++id, &categoryId',
+      lentBorrowed: '++id, type, person, date, createdAt',
+      recurring: '++id, type, nextDate, autoExecute, createdAt',
+    });
     this.version(SCHEMA_VERSION).stores({
       accounts: '++id, name, type, createdAt',
       categories: '++id, name, type',
@@ -117,6 +178,8 @@ export class MoneyManagerDB extends Dexie {
       budgets: '++id, &categoryId',
       lentBorrowed: '++id, type, person, date, createdAt',
       recurring: '++id, type, nextDate, autoExecute, createdAt',
+      investments: '++id, type, name, createdAt',
+      goals: '++id, name, status, createdAt',
     });
   }
 }
@@ -134,13 +197,22 @@ export async function requestPersistentStorage(): Promise<boolean> {
   return false;
 }
 
-const SYSTEM_CATEGORIES: Omit<Category, 'id'>[] = [
+export const SYSTEM_CATEGORIES: Omit<Category, 'id'>[] = [
   { name: 'Loan & EMI', type: 'Expense', color: '#C2410C', icon: 'card' },
   { name: 'Bills', type: 'Expense', color: '#3b82f6', icon: 'utilities' },
   { name: 'Recurring', type: 'Expense', color: '#8b5cf6', icon: 'sparkles' },
   { name: 'Fees', type: 'Expense', color: '#64748b', icon: 'wallet' },
+  { name: 'Investments', type: 'Expense', color: '#1B4332', icon: 'trending' },
+  { name: 'Goals', type: 'Expense', color: '#10b981', icon: 'sparkles' },
   { name: 'Loans', type: 'Income', color: '#15803D', icon: 'trending' },
+  { name: 'FD Interest', type: 'Income', color: '#15803D', icon: 'trending' },
 ];
+
+export function isSystemCategory(cat: Category): boolean {
+  return SYSTEM_CATEGORIES.some(
+    (s) => s.type === cat.type && s.name.toLowerCase() === cat.name.trim().toLowerCase()
+  );
+}
 
 let systemCatPromise: Promise<void> | null = null;
 
@@ -461,7 +533,7 @@ export async function payLoanEmiAtomic(params: {
 export async function eraseAllData(): Promise<void> {
   await db.transaction(
     'rw',
-    [db.accounts, db.categories, db.transactions, db.budgets, db.lentBorrowed, db.recurring],
+    [db.accounts, db.categories, db.transactions, db.budgets, db.lentBorrowed, db.recurring, db.investments, db.goals],
     async () => {
       await Promise.all([
         db.accounts.clear(),
@@ -470,9 +542,271 @@ export async function eraseAllData(): Promise<void> {
         db.budgets.clear(),
         db.lentBorrowed.clear(),
         db.recurring.clear(),
+        db.investments.clear(),
+        db.goals.clear(),
       ]);
     }
   );
+}
+
+export async function addOrWithdrawGoalMoneyAtomic(params: {
+  goalId: number;
+  mode: 'add' | 'withdraw';
+  amount: string;
+  accountId?: number;
+  syncBank: boolean;
+  date: string;
+  note?: string;
+}): Promise<void> {
+  const { goalId, mode, amount, accountId, syncBank, date, note } = params;
+  const amt = toDecimal(amount);
+  if (amt.lessThanOrEqualTo(0)) return;
+
+  await db.transaction('rw', [db.goals, db.accounts, db.transactions], async () => {
+    const goal = await db.goals.get(goalId);
+    if (!goal) throw new Error('Goal not found.');
+
+    const currentSaved = toDecimal(goal.savedAmount);
+    const nextSaved =
+      mode === 'add'
+        ? currentSaved.plus(amt)
+        : Decimal.max(0, currentSaved.minus(amt));
+
+    await db.goals.update(goalId, {
+      savedAmount: nextSaved.toFixed(2),
+      updatedAt: Date.now(),
+    });
+
+    if (syncBank && accountId) {
+      const bankAcc = await db.accounts.get(accountId);
+      if (bankAcc) {
+        const amtStr = amt.toFixed(2);
+        await db.accounts.update(bankAcc.id!, {
+          balance:
+            mode === 'add'
+              ? subtractAmount(bankAcc.balance, amtStr)
+              : addAmount(bankAcc.balance, amtStr),
+        });
+        await db.transactions.add({
+          type: 'Transfer',
+          amount: amtStr,
+          accountId: bankAcc.id!,
+          date,
+          time: new Date().toTimeString().slice(0, 5),
+          note: note?.trim() || `Goal ${mode === 'add' ? 'Contribution' : 'Withdrawal'}: ${goal.name}`,
+          createdAt: Date.now(),
+        });
+      }
+    }
+  });
+}
+
+export async function addInvestmentAtomic(
+  input: Omit<InvestmentRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  deductFromBank: boolean
+): Promise<number> {
+  return db.transaction('rw', [db.investments, db.accounts, db.transactions], async () => {
+    const now = Date.now();
+    const id = await db.investments.add({
+      ...input,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    if (deductFromBank && input.sourceAccountId && toDecimal(input.investedAmount).greaterThan(0)) {
+      const bankAcc = await db.accounts.get(input.sourceAccountId);
+      if (bankAcc) {
+        const amt = toDecimal(input.investedAmount).toFixed(2);
+        await db.accounts.update(bankAcc.id!, {
+          balance: subtractAmount(bankAcc.balance, amt),
+        });
+        await db.transactions.add({
+          type: 'Transfer',
+          amount: amt,
+          accountId: bankAcc.id!,
+          date: new Date().toISOString().slice(0, 10),
+          time: new Date().toTimeString().slice(0, 5),
+          note: `Investment: ${input.name}`,
+          createdAt: now,
+        });
+      }
+    }
+    return id;
+  });
+}
+
+export async function withdrawMutualFundAtomic(params: {
+  investmentId: number;
+  amount: string;
+  toAccountId?: number;
+  date: string;
+  note?: string;
+}): Promise<void> {
+  const { investmentId, amount, toAccountId, date, note } = params;
+  const withdrawAmt = toDecimal(amount);
+  if (withdrawAmt.lessThanOrEqualTo(0)) return;
+
+  await db.transaction('rw', [db.investments, db.accounts, db.transactions], async () => {
+    const inv = await db.investments.get(investmentId);
+    if (!inv) throw new Error('Investment not found.');
+
+    const current = toDecimal(inv.currentValue);
+    const actualWithdraw = Decimal.min(current, withdrawAmt);
+    const newCurrent = Decimal.max(0, current.minus(actualWithdraw)).toFixed(2);
+
+    await db.investments.update(investmentId, {
+      currentValue: newCurrent,
+      updatedAt: Date.now(),
+    });
+
+    if (toAccountId && actualWithdraw.greaterThan(0)) {
+      const bankAcc = await db.accounts.get(toAccountId);
+      if (bankAcc) {
+        const amtStr = actualWithdraw.toFixed(2);
+        await db.accounts.update(bankAcc.id!, {
+          balance: addAmount(bankAcc.balance, amtStr),
+        });
+        await db.transactions.add({
+          type: 'Transfer',
+          amount: amtStr,
+          accountId: bankAcc.id!,
+          date,
+          time: new Date().toTimeString().slice(0, 5),
+          note: note?.trim() || `MF Withdrawal: ${inv.name}`,
+          createdAt: Date.now(),
+        });
+      }
+    }
+  });
+}
+
+export async function closeFdAtomic(params: {
+  investmentId: number;
+  payoutAmount: string;
+  toAccountId: number;
+  date: string;
+  note?: string;
+}): Promise<void> {
+  const { investmentId, payoutAmount, toAccountId, date, note } = params;
+  const payout = toDecimal(payoutAmount);
+
+  await db.transaction('rw', [db.investments, db.accounts, db.categories, db.transactions], async () => {
+    const inv = await db.investments.get(investmentId);
+    if (!inv) throw new Error('FD not found.');
+    const bankAcc = await db.accounts.get(toAccountId);
+    if (!bankAcc) throw new Error('Destination bank account not found.');
+
+    const principal = toDecimal(inv.investedAmount);
+    const principalReturn = Decimal.min(principal, payout);
+    const interestEarned = Decimal.max(0, payout.minus(principal));
+
+    await db.investments.update(investmentId, {
+      status: 'closed',
+      currentValue: '0.00',
+      updatedAt: Date.now(),
+    });
+
+    await db.accounts.update(bankAcc.id!, {
+      balance: addAmount(bankAcc.balance, payout.toFixed(2)),
+    });
+
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    if (principalReturn.greaterThan(0)) {
+      await db.transactions.add({
+        type: 'Transfer',
+        amount: principalReturn.toFixed(2),
+        accountId: bankAcc.id!,
+        date,
+        time: nowTime,
+        note: note?.trim() || `FD Principal: ${inv.name}`,
+        createdAt: Date.now(),
+      });
+    }
+
+    if (interestEarned.greaterThan(0)) {
+      let fdIntCat = await db.categories
+        .filter((c) => c.type === 'Income' && c.name.toLowerCase() === 'fd interest')
+        .first();
+      let fdIntCatId = fdIntCat?.id;
+      if (!fdIntCatId) {
+        fdIntCatId = await db.categories.add({
+          name: 'FD Interest',
+          type: 'Income',
+          color: '#15803D',
+          icon: 'trending',
+        });
+      }
+      await db.transactions.add({
+        type: 'Income',
+        amount: interestEarned.toFixed(2),
+        categoryId: fdIntCatId,
+        accountId: bankAcc.id!,
+        payee: inv.name,
+        date,
+        time: nowTime,
+        note: `FD Interest: ${inv.name}`,
+        createdAt: Date.now() + 1,
+      });
+    }
+  });
+}
+
+let sipPromise: Promise<void> | null = null;
+
+export async function processDueInvestments(): Promise<void> {
+  if (sipPromise) return sipPromise;
+  sipPromise = (async () => {
+    const now = new Date();
+    const currentMonth = now.toISOString().slice(0, 7); // YYYY-MM
+    const todayDay = now.getDate();
+    const todayStr = now.toISOString().slice(0, 10);
+
+    const mfs = await db.investments
+      .filter(
+        (inv) =>
+          inv.type === 'Mutual Fund' &&
+          Boolean(inv.sourceAccountId) &&
+          Boolean(inv.sipDay) &&
+          toDecimal(inv.monthlySipAmount).greaterThan(0)
+      )
+      .toArray();
+
+    for (const mf of mfs) {
+      if (!mf.id || !mf.sourceAccountId || !mf.sipDay) continue;
+      if (todayDay < mf.sipDay) continue;
+      if (mf.lastAutoSipDate && mf.lastAutoSipDate.startsWith(currentMonth)) continue;
+
+      const sipAmt = toDecimal(mf.monthlySipAmount).toFixed(2);
+      await db.transaction('rw', [db.investments, db.accounts, db.transactions], async () => {
+        const bankAcc = await db.accounts.get(mf.sourceAccountId!);
+        if (!bankAcc) return;
+
+        await db.accounts.update(bankAcc.id!, {
+          balance: subtractAmount(bankAcc.balance, sipAmt),
+        });
+
+        await db.transactions.add({
+          type: 'Transfer',
+          amount: sipAmt,
+          accountId: bankAcc.id!,
+          date: todayStr,
+          time: '09:00',
+          note: `SIP Auto-Debit: ${mf.name}`,
+          createdAt: Date.now(),
+        });
+
+        await db.investments.update(mf.id!, {
+          investedAmount: addAmount(mf.investedAmount, sipAmt),
+          currentValue: addAmount(mf.currentValue, sipAmt),
+          lastAutoSipDate: todayStr,
+          updatedAt: Date.now(),
+        });
+      });
+    }
+  })().finally(() => {
+    sipPromise = null;
+  });
+  return sipPromise;
 }
 
 function advanceRecurringDate(dateStr: string, freq: RecurringFrequency): string {
@@ -525,112 +859,253 @@ export async function processDueRecurring(): Promise<void> {
 
 export async function loadSampleData(): Promise<void> {
   await eraseAllData();
-  const today = new Date().toISOString().slice(0, 10);
-  const nowTime = new Date().toTimeString().slice(0, 5);
+  const now = new Date();
+  const fmtDate = (d: Date) => d.toISOString().slice(0, 10);
+  const addDays = (base: Date, days: number) => {
+    const d = new Date(base);
+    d.setDate(d.getDate() + days);
+    return d;
+  };
+  const ym = (monthsAgo: number, day: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - monthsAgo, day);
+    return fmtDate(d);
+  };
 
   await db.transaction(
     'rw',
-    db.accounts,
-    db.categories,
-    db.transactions,
-    db.budgets,
-    db.lentBorrowed,
+    [db.accounts, db.categories, db.transactions, db.budgets, db.lentBorrowed, db.recurring, db.investments],
     async () => {
-      const bankId = await db.accounts.add({
+      for (const sysCat of SYSTEM_CATEGORIES) {
+        await db.categories.add(sysCat);
+      }
+      const salaryCat = await db.categories.add({ name: 'Salary', type: 'Income', color: '#15803D', icon: 'briefcase' });
+      const freelanceCat = await db.categories.add({ name: 'Freelance', type: 'Income', color: '#06b6d4', icon: 'sparkles' });
+      const groceriesCat = await db.categories.add({ name: 'Groceries', type: 'Expense', color: '#10b981', icon: 'shopping' });
+      const diningCat = await db.categories.add({ name: 'Dining & Coffee', type: 'Expense', color: '#f97316', icon: 'utensils' });
+      const rentCat = await db.categories.add({ name: 'Rent', type: 'Expense', color: '#8b5cf6', icon: 'home' });
+      const utilCat = await db.categories.add({ name: 'Utilities', type: 'Expense', color: '#3b82f6', icon: 'utilities' });
+      const fuelCat = await db.categories.add({ name: 'Fuel & Transport', type: 'Expense', color: '#f59e0b', icon: 'car' });
+      const loanEmiCat = (await db.categories.filter((c) => c.name === 'Loan & EMI').first())?.id;
+
+      const hdfcId = await db.accounts.add({
         name: 'HDFC Savings',
         type: 'Bank',
         last4: '4821',
-        balance: '45000.00',
+        balance: '0.00',
         createdAt: Date.now(),
       });
-      const cashId = await db.accounts.add({
-        name: 'Cash Wallet',
+      const sbiId = await db.accounts.add({
+        name: 'SBI Savings',
+        type: 'Bank',
+        last4: '7319',
+        balance: '0.00',
+        createdAt: Date.now(),
+      });
+      const walletId = await db.accounts.add({
+        name: 'Amazon Pay Wallet',
         type: 'Others',
-        balance: '3500.00',
+        balance: '0.00',
         createdAt: Date.now(),
       });
+      const dueDay = addDays(now, 4).getDate();
+      const stmtDay = addDays(now, -10).getDate();
       await db.accounts.add({
         name: 'Axis Ace Card',
         type: 'Credit Card',
         last4: '9012',
-        balance: '4200.00',
+        balance: '32000.00',
         cardLimit: '100000.00',
-        statementDay: 15,
-        dueDate: 5,
+        statementDay: stmtDay,
+        dueDate: dueDay,
         createdAt: Date.now(),
       });
 
-      const salaryCat = await db.categories.add({
-        name: 'Salary',
-        type: 'Income',
-        color: '#15803D',
-        icon: 'briefcase',
-      });
-      const foodCat = await db.categories.add({
-        name: 'Food & Dining',
-        type: 'Expense',
-        color: '#C2410C',
-        icon: 'utensils',
-      });
-      const groceriesCat = await db.categories.add({
-        name: 'Groceries',
-        type: 'Expense',
-        color: '#10b981',
-        icon: 'shopping',
-      });
-
-      await db.transactions.add({
-        type: 'Income',
-        amount: '65000.00',
-        categoryId: salaryCat,
-        accountId: bankId,
-        payee: 'Employer',
-        date: today,
-        time: nowTime,
-        note: 'Monthly salary',
-        createdAt: Date.now() - 2000,
-      });
-      await db.transactions.add({
-        type: 'Expense',
-        amount: '1250.00',
-        categoryId: foodCat,
-        accountId: cashId,
-        payee: 'Cafe',
-        date: today,
-        time: nowTime,
-        note: 'Dinner',
-        createdAt: Date.now() - 1000,
-      });
-      await db.transactions.add({
-        type: 'Expense',
-        amount: '2400.00',
-        categoryId: groceriesCat,
-        accountId: bankId,
-        payee: 'Supermarket',
-        date: today,
-        time: nowTime,
+      const firstEmiDay = addDays(now, 2).getDate();
+      const firstEmiDate = ym(2, firstEmiDay);
+      await db.accounts.add({
+        name: 'Home Renovation Loan',
+        type: 'Loan',
+        balance: '181440.00',
+        principal: '200000.00',
+        processingFee: '2000.00',
+        feeMode: 'deducted',
+        disbursementAccountId: hdfcId,
+        interestRate: '10.50',
+        tenureMonths: 24,
+        firstEmiDate,
+        monthlyEmi: '9280.00',
         createdAt: Date.now(),
       });
 
-      await db.budgets.add({
-        categoryId: foodCat,
-        limit: '5000.00',
-        updatedAt: Date.now(),
-      });
-      await db.budgets.add({
-        categoryId: groceriesCat,
-        limit: '8000.00',
-        updatedAt: Date.now(),
-      });
+      const txs: Omit<TransactionRecord, 'id'>[] = [];
+      const pushTx = (tx: Omit<TransactionRecord, 'id' | 'createdAt'>, offsetMs = 0) => {
+        txs.push({ ...tx, createdAt: Date.now() - offsetMs });
+      };
 
-      await db.lentBorrowed.add({
-        type: 'Lent',
-        person: 'Rahul',
-        amount: '1500.00',
-        date: today,
-        note: 'Lunch split',
-        createdAt: Date.now(),
-      });
+      for (const m of [2, 1, 0]) {
+        pushTx({ type: 'Income', amount: '85000.00', categoryId: salaryCat, accountId: hdfcId, payee: 'TechCorp India', date: ym(m, 1), time: '10:00', note: 'Monthly Salary' }, m * 100000 + 100);
+        pushTx({ type: 'Income', amount: '12000.00', categoryId: freelanceCat, accountId: sbiId, payee: 'Design Client', date: ym(m, 12), time: '15:30', note: 'UI Consulting' }, m * 100000 + 200);
+        pushTx({ type: 'Expense', amount: '22000.00', categoryId: rentCat, accountId: hdfcId, payee: 'Landlord', date: ym(m, 3), time: '09:30', note: 'Apartment Rent' }, m * 100000 + 300);
+        pushTx({ type: 'Expense', amount: '4200.00', categoryId: groceriesCat, accountId: hdfcId, payee: 'BigBasket', date: ym(m, 5), time: '18:15', note: 'Monthly groceries' }, m * 100000 + 400);
+        pushTx({ type: 'Expense', amount: '2600.00', categoryId: groceriesCat, accountId: walletId, payee: 'Blinkit', date: ym(m, 14), time: '19:40', note: 'Fresh produce' }, m * 100000 + 500);
+        pushTx({ type: 'Expense', amount: '1850.00', categoryId: diningCat, accountId: hdfcId, payee: 'Third Wave Coffee', date: ym(m, 7), time: '17:00', note: 'Coffee & snacks' }, m * 100000 + 600);
+        pushTx({ type: 'Expense', amount: '3400.00', categoryId: diningCat, accountId: walletId, payee: 'Swiggy', date: ym(m, 16), time: '21:10', note: 'Weekend dinner' }, m * 100000 + 700);
+        pushTx({ type: 'Expense', amount: '2100.00', categoryId: utilCat, accountId: sbiId, payee: 'BESCOM & Airtel', date: ym(m, 8), time: '11:20', note: 'Electricity & Fiber' }, m * 100000 + 800);
+        pushTx({ type: 'Expense', amount: '1800.00', categoryId: fuelCat, accountId: walletId, payee: 'IndianOil', date: ym(m, 11), time: '08:45', note: 'Petrol' }, m * 100000 + 900);
+        pushTx({ type: 'Transfer', amount: '8000.00', accountId: hdfcId, toAccountId: walletId, date: ym(m, 4), time: '10:15', note: 'Wallet top-up' }, m * 100000 + 950);
+        if (m > 0) {
+          pushTx({ type: 'Expense', amount: '9280.00', categoryId: loanEmiCat, accountId: hdfcId, payee: 'Home Renovation Loan', date: ym(m, firstEmiDay), time: '09:00', note: `EMI #${3 - m}` }, m * 100000 + 980);
+        }
+      }
+      pushTx({ type: 'Expense', amount: '6500.00', categoryId: diningCat, accountId: hdfcId, payee: 'Taj Vivanta', date: fmtDate(addDays(now, -2)), time: '20:30', note: 'Family dinner' }, 50);
+      pushTx({ type: 'Expense', amount: '1700.00', categoryId: groceriesCat, accountId: sbiId, payee: 'Reliance Fresh', date: fmtDate(addDays(now, -1)), time: '18:00', note: 'Pantry restock' }, 20);
+      pushTx({ type: 'Transfer', amount: '5000.00', accountId: sbiId, toAccountId: hdfcId, date: fmtDate(addDays(now, -3)), time: '12:00', note: 'Internal transfer' }, 80);
+
+      await db.transactions.bulkAdd(txs);
+
+      const balMap = new Map<number, ReturnType<typeof toDecimal>>([
+        [hdfcId, toDecimal(0)],
+        [sbiId, toDecimal(0)],
+        [walletId, toDecimal(0)],
+      ]);
+      for (const tx of txs) {
+        const amt = toDecimal(tx.amount);
+        if (tx.type === 'Income') {
+          balMap.set(tx.accountId, (balMap.get(tx.accountId) ?? toDecimal(0)).plus(amt));
+        } else if (tx.type === 'Expense') {
+          balMap.set(tx.accountId, (balMap.get(tx.accountId) ?? toDecimal(0)).minus(amt));
+        } else if (tx.type === 'Transfer' && tx.toAccountId) {
+          balMap.set(tx.accountId, (balMap.get(tx.accountId) ?? toDecimal(0)).minus(amt));
+          balMap.set(tx.toAccountId, (balMap.get(tx.toAccountId) ?? toDecimal(0)).plus(amt));
+        }
+      }
+      await db.accounts.update(hdfcId, { balance: (balMap.get(hdfcId) ?? toDecimal(0)).toFixed(2) });
+      await db.accounts.update(sbiId, { balance: (balMap.get(sbiId) ?? toDecimal(0)).toFixed(2) });
+      await db.accounts.update(walletId, { balance: (balMap.get(walletId) ?? toDecimal(0)).toFixed(2) });
+
+      await db.budgets.bulkAdd([
+        { categoryId: groceriesCat, limit: '10000.00', updatedAt: Date.now() },
+        { categoryId: diningCat, limit: '8000.00', updatedAt: Date.now() },
+        { categoryId: utilCat, limit: '4000.00', updatedAt: Date.now() },
+      ]);
+
+      const staleDate = fmtDate(addDays(now, -35));
+      const fdMatDate = fmtDate(addDays(now, 5));
+      await db.investments.bulkAdd([
+        {
+          type: 'Mutual Fund',
+          name: 'Nifty 50 Index SIP',
+          categoryTag: 'Large Cap',
+          mfMode: 'SIP',
+          investedAmount: '45000.00',
+          currentValue: '51400.00',
+          balanceAsOf: fmtDate(now),
+          monthlySipAmount: '5000.00',
+          sipDay: 10,
+          sourceAccountId: hdfcId,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+        {
+          type: 'Mutual Fund',
+          name: 'Flexi Cap Lumpsum',
+          categoryTag: 'Flexi Cap',
+          mfMode: 'Lumpsum',
+          investedAmount: '25000.00',
+          currentValue: '24100.00',
+          balanceAsOf: staleDate,
+          createdAt: Date.now(),
+          updatedAt: Date.now() - 35 * 86400000,
+        },
+        {
+          type: 'FD',
+          name: 'SBI Tax Saver FD',
+          investedAmount: '50000.00',
+          currentValue: '50000.00',
+          interestRate: '7.10',
+          startDate: ym(12, now.getDate()),
+          tenureMonths: 12,
+          compounding: 'Quarterly',
+          maturityDate: fdMatDate,
+          maturityValue: '53645.00',
+          sourceAccountId: sbiId,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+        {
+          type: 'EPF',
+          name: 'My EPF',
+          investedAmount: '142000.00',
+          currentValue: '142000.00',
+          balanceAsOf: ym(1, 28),
+          interestRate: '8.25',
+          monthlyEmployee: '3600.00',
+          monthlyEmployer: '3600.00',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+      ]);
+
+      await db.recurring.bulkAdd([
+        {
+          type: 'Expense',
+          name: 'Netflix Premium',
+          amount: '649.00',
+          categoryId: utilCat,
+          accountId: hdfcId,
+          frequency: 'Monthly',
+          nextDate: fmtDate(addDays(now, 3)),
+          autoExecute: false,
+          note: 'Monthly subscription',
+          createdAt: Date.now(),
+        },
+      ]);
+
+      await db.lentBorrowed.bulkAdd([
+        {
+          type: 'Lent',
+          person: 'Rahul Sharma',
+          amount: '1500.00',
+          date: fmtDate(addDays(now, -4)),
+          note: 'Dinner split',
+          createdAt: Date.now(),
+        },
+        {
+          type: 'Borrowed',
+          person: 'Amit Verma',
+          amount: '800.00',
+          date: fmtDate(addDays(now, -2)),
+          note: 'Cab fare',
+          createdAt: Date.now(),
+        },
+      ]);
+
+      await db.goals.bulkAdd([
+        {
+          name: 'Emergency Fund',
+          icon: '🛡️',
+          targetAmount: '150000.00',
+          savedAmount: '95000.00',
+          targetDate: ym(-6, 1),
+          linkedAccountId: hdfcId,
+          color: '#1B4332',
+          status: 'active',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+        {
+          name: 'Laptop Upgrade',
+          icon: '💻',
+          targetAmount: '120000.00',
+          savedAmount: '45000.00',
+          targetDate: ym(-4, 15),
+          linkedAccountId: sbiId,
+          color: '#15803D',
+          status: 'active',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+      ]);
     }
   );
 }

@@ -4,10 +4,21 @@ import {
   type Account,
   type Budget,
   type Category,
+  type GoalRecord,
+  type InvestmentRecord,
+  type LentBorrowedRecord,
+  type RecurringRecord,
   type TransactionRecord,
 } from '../db/schema';
+import {
+  getAlertPreferences,
+  markBackupCompleted,
+  saveAlertPreferences,
+  type AlertPreferences,
+} from './alerts';
 
 export interface BackupPayload {
+  app?: string;
   schemaVersion: number;
   exportedAt: string;
   data: {
@@ -15,18 +26,33 @@ export interface BackupPayload {
     categories: Category[];
     transactions: TransactionRecord[];
     budgets: Budget[];
+    investments?: InvestmentRecord[];
+    lentBorrowed?: LentBorrowedRecord[];
+    recurring?: RecurringRecord[];
+    goals?: GoalRecord[];
+  };
+  settings?: {
+    alertPreferences?: AlertPreferences;
   };
 }
 
 export async function exportBackupJSON(): Promise<BackupPayload> {
-  const [accounts, categories, transactions, budgets] = await Promise.all([
-    db.accounts.toArray(),
-    db.categories.toArray(),
-    db.transactions.toArray(),
-    db.budgets.toArray(),
-  ]);
+  const [accounts, categories, transactions, budgets, investments, lentBorrowed, recurring, goals] =
+    await Promise.all([
+      db.accounts.toArray(),
+      db.categories.toArray(),
+      db.transactions.toArray(),
+      db.budgets.toArray(),
+      db.investments.toArray(),
+      db.lentBorrowed.toArray(),
+      db.recurring.toArray(),
+      db.goals.toArray(),
+    ]);
+
+  markBackupCompleted();
 
   return {
+    app: 'money-manager',
     schemaVersion: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     data: {
@@ -34,6 +60,13 @@ export async function exportBackupJSON(): Promise<BackupPayload> {
       categories,
       transactions,
       budgets,
+      investments,
+      lentBorrowed,
+      recurring,
+      goals,
+    },
+    settings: {
+      alertPreferences: getAlertPreferences(),
     },
   };
 }
@@ -120,10 +153,16 @@ export async function importBackupData(
 ): Promise<void> {
   await db.transaction(
     'rw',
-    db.accounts,
-    db.categories,
-    db.transactions,
-    db.budgets,
+    [
+      db.accounts,
+      db.categories,
+      db.transactions,
+      db.budgets,
+      db.investments,
+      db.lentBorrowed,
+      db.recurring,
+      db.goals,
+    ],
     async () => {
       if (mode === 'replace') {
         await Promise.all([
@@ -131,6 +170,10 @@ export async function importBackupData(
           db.categories.clear(),
           db.transactions.clear(),
           db.budgets.clear(),
+          db.investments.clear(),
+          db.lentBorrowed.clear(),
+          db.recurring.clear(),
+          db.goals.clear(),
         ]);
 
         if (payload.data.accounts.length > 0) {
@@ -144,6 +187,18 @@ export async function importBackupData(
         }
         if (payload.data.budgets.length > 0) {
           await db.budgets.bulkAdd(payload.data.budgets);
+        }
+        if (payload.data.investments && payload.data.investments.length > 0) {
+          await db.investments.bulkAdd(payload.data.investments);
+        }
+        if (payload.data.lentBorrowed && payload.data.lentBorrowed.length > 0) {
+          await db.lentBorrowed.bulkAdd(payload.data.lentBorrowed);
+        }
+        if (payload.data.recurring && payload.data.recurring.length > 0) {
+          await db.recurring.bulkAdd(payload.data.recurring);
+        }
+        if (payload.data.goals && payload.data.goals.length > 0) {
+          await db.goals.bulkAdd(payload.data.goals);
         }
       } else {
         // Merge mode: remap IDs to avoid collisions
@@ -193,6 +248,35 @@ export async function importBackupData(
             categoryId: mappedCategoryId,
           });
         }
+
+        if (payload.data.investments) {
+          for (const inv of payload.data.investments) {
+            const { id: _id, ...rest } = inv;
+            await db.investments.add({
+              ...rest,
+              sourceAccountId:
+                inv.sourceAccountId !== undefined
+                  ? accountIdMap.get(inv.sourceAccountId)
+                  : undefined,
+            });
+          }
+        }
+        if (payload.data.goals) {
+          for (const g of payload.data.goals) {
+            const { id: _id, ...rest } = g;
+            await db.goals.add({
+              ...rest,
+              linkedAccountId:
+                g.linkedAccountId !== undefined
+                  ? accountIdMap.get(g.linkedAccountId)
+                  : undefined,
+            });
+          }
+        }
+      }
+
+      if (payload.settings?.alertPreferences) {
+        saveAlertPreferences(payload.settings.alertPreferences);
       }
     }
   );

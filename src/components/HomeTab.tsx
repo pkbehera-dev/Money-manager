@@ -1,10 +1,31 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Bell, Plus, Wallet, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Bell,
+  Clock,
+  Eye,
+  EyeOff,
+  Plus,
+  Wallet,
+  X,
+} from 'lucide-react';
 import Decimal from 'decimal.js';
-import { db, type Account, type Category, type TransactionRecord } from '../db/schema';
+import { db, loadSampleData, type Account, type Category, type TransactionRecord } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
+import { ConfirmDialog } from './ConfirmDialog';
+import {
+  dismissAlert,
+  scanAllAlerts,
+  snoozeAlert1Day,
+  type AlertActionType,
+  type AlertTier,
+  type SmartAlert,
+} from '../utils/alerts';
 
 interface HomeTabProps {
   accounts: Account[];
@@ -13,6 +34,9 @@ interface HomeTabProps {
   onOpenAddTx: () => void;
   onGoToAccounts: () => void;
   onGoToTransactions: () => void;
+  onGoToBudgets?: () => void;
+  onSelectAccount?: (accountId: number) => void;
+  onNavigateAlertAction?: (action: AlertActionType) => void;
 }
 
 export function HomeTab({
@@ -22,12 +46,10 @@ export function HomeTab({
   onOpenAddTx,
   onGoToAccounts,
   onGoToTransactions,
+  onGoToBudgets,
+  onSelectAccount,
+  onNavigateAlertAction,
 }: HomeTabProps) {
-  const netBalance = accounts.reduce(
-    (sum, acc) => sum.plus(toDecimal(acc.balance)),
-    new Decimal(0)
-  );
-
   const currentMonth = new Date().toISOString().slice(0, 7); // YYYY-MM
   const monthlyIncome = transactions
     .filter((t) => t.type === 'Income' && t.date.startsWith(currentMonth))
@@ -61,56 +83,89 @@ export function HomeTab({
           : 'Good Night';
 
   const [showAlerts, setShowAlerts] = useState(false);
-  const recurringItems = useLiveQuery(() => db.recurring.toArray(), [], []);
+  const [confirmLoadSample, setConfirmLoadSample] = useState(false);
+  const [privacyMasked, setPrivacyMasked] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mm_privacy_mask') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const budgets = useLiveQuery(() => db.budgets.toArray(), [], []);
 
-  const alerts: { id: string; title: string; detail: string; urgent: boolean }[] = [];
-  const todayMs = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00').getTime();
-  for (const r of recurringItems) {
-    if (r.autoExecute) continue;
-    const dueMs = new Date(r.nextDate + 'T00:00:00').getTime();
-    const diffDays = Math.round((dueMs - todayMs) / (1000 * 60 * 60 * 24));
-    if (diffDays <= 7) {
-      alerts.push({
-        id: `rec-${r.id}`,
-        title: `${r.name} (${r.type})`,
-        detail:
-          diffDays < 0
-            ? `${formatINR(r.amount)} • Overdue (${r.nextDate})`
-            : diffDays === 0
-              ? `${formatINR(r.amount)} • Due today`
-              : `${formatINR(r.amount)} • Due in ${diffDays} day${diffDays === 1 ? '' : 's'} (${r.nextDate})`,
-        urgent: diffDays <= 1,
-      });
-    }
-  }
-  for (const acc of accounts) {
-    if (acc.type !== 'Credit Card') continue;
-    const owed = toDecimal(acc.balance);
-    if (acc.dueDate && owed.greaterThan(0)) {
-      alerts.push({
-        id: `due-${acc.id}`,
-        title: `${acc.name} Bill Due`,
-        detail: `${formatINR(owed)} owed • Due on ${acc.dueDate}${
-          acc.dueDate === 1 ? 'st' : acc.dueDate === 2 ? 'nd' : acc.dueDate === 3 ? 'rd' : 'th'
-        } of month`,
-        urgent: true,
-      });
-    }
-    if (acc.cardLimit && toDecimal(acc.cardLimit).greaterThan(0)) {
-      const pct = owed.div(toDecimal(acc.cardLimit)).times(100).toDecimalPlaces(1).toNumber();
-      if (pct >= 70) {
-        alerts.push({
-          id: `util-${acc.id}`,
-          title: `High Credit Utilization (${pct}%)`,
-          detail: `${acc.name} is using ${formatINR(owed)} of ${formatINR(acc.cardLimit)} limit`,
-          urgent: pct >= 85,
-        });
+  const togglePrivacy = () => {
+    setPrivacyMasked((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('mm_privacy_mask', next ? '1' : '0');
+      } catch {
+        // ignore
       }
-    }
-  }
+      return next;
+    });
+  };
+
+  const maskINR = (val: string | number | Decimal) =>
+    privacyMasked ? '₹••••••' : formatINR(val);
+  const [alertFilter, setAlertFilter] = useState<'all' | AlertTier>('all');
+  const [alerts, setAlerts] = useState<SmartAlert[]>([]);
+  const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+
+  const refreshAlerts = useCallback(async () => {
+    const scanned = await scanAllAlerts();
+    setAlerts(scanned);
+  }, []);
+
+  useEffect(() => {
+    void refreshAlerts();
+  }, [refreshAlerts, accounts.length, transactions.length, investments.length]);
+
+  const hasCritical = alerts.some((a) => a.tier === 'critical');
+  const filteredAlerts =
+    alertFilter === 'all' ? alerts : alerts.filter((a) => a.tier === alertFilter);
+
+  const liquidBalance = accounts
+    .filter((a) => a.type !== 'Loan' && a.type !== 'Credit Card')
+    .reduce((sum, acc) => sum.plus(toDecimal(acc.balance)), new Decimal(0));
+
+  const investmentsTotal = investments.reduce(
+    (sum, inv) => sum.plus(toDecimal(inv.currentValue)),
+    new Decimal(0)
+  );
+
+  const loansAndCardsTotal = accounts
+    .filter((a) => a.type === 'Loan' || a.type === 'Credit Card')
+    .reduce((sum, acc) => sum.plus(toDecimal(acc.balance)), new Decimal(0));
+
+  const netWorth = liquidBalance.plus(investmentsTotal).minus(loansAndCardsTotal);
+
+  const netCashflow = monthlyIncome.minus(monthlyExpense);
+  const totalBudgetLimit = budgets.reduce((s, b) => s.plus(toDecimal(b.limit)), new Decimal(0));
+  const budgetUsedPct = totalBudgetLimit.greaterThan(0)
+    ? Math.min(100, monthlyExpense.div(totalBudgetLimit).times(100).toNumber())
+    : 0;
+
+  const urgentAlerts = alerts
+    .filter((a) => a.tier === 'critical' || a.tier === 'upcoming')
+    .slice(0, 2);
+
+  const quickAccounts = accounts.filter((a) => a.type !== 'Loan' && !a.archived);
+
+  const todayStr = now.toISOString().slice(0, 10);
+  const yesterdayDate = new Date(now);
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterdayStr = yesterdayDate.toISOString().slice(0, 10);
+
+  const formatFriendlyDate = (iso: string) => {
+    if (iso === todayStr) return 'Today';
+    if (iso === yesterdayStr) return 'Yesterday';
+    const d = new Date(iso + 'T00:00:00');
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  };
 
   return (
-    <div className="space-y-5 pb-24">
+    <div className="space-y-4 pb-28">
       {/* Date & Greeting Header + Notification Bell */}
       <div className="px-0.5 flex items-start justify-between gap-3">
         <div>
@@ -119,28 +174,58 @@ export function HomeTab({
         </div>
         <button
           type="button"
-          onClick={() => setShowAlerts(true)}
+          onClick={() => {
+            void refreshAlerts();
+            setShowAlerts(true);
+          }}
           aria-label="Notifications"
-          className="relative p-2.5 rounded-xl bg-[#FFFFFF] border border-[#E8E3DC] text-[#1C1917] hover:bg-[#F4F0EA] transition"
+          className="relative min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-[#FFFFFF] border border-[#E8E3DC] text-[#1C1917] active:scale-[0.98] transition-transform"
         >
           <Bell size={20} />
           {alerts.length > 0 && (
-            <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-[#C2410C] ring-2 ring-[#FFFFFF]" />
+            <span
+              className={`absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center ring-2 ring-[#FAF8F5] tabular-nums ${
+                hasCritical ? 'bg-[#C2410C]' : 'bg-[#1B4332]'
+              }`}
+            >
+              {alerts.length}
+            </span>
           )}
         </button>
       </div>
 
-      {/* Net Balance Card */}
+      {/* Net Worth Card */}
       <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-5">
-        <p className="text-xs font-medium uppercase tracking-wider text-[#78716C]">
-          Total Net Balance
-        </p>
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-medium uppercase tracking-wider text-[#78716C]">
+            Total Net Worth
+          </p>
+          <button
+            type="button"
+            onClick={togglePrivacy}
+            aria-label={privacyMasked ? 'Show amounts' : 'Hide amounts'}
+            className="min-w-[44px] min-h-[44px] -mr-2 -my-2 flex items-center justify-center rounded-lg text-[#78716C] active:scale-[0.98] transition-transform"
+          >
+            {privacyMasked ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
+        </div>
         <p className="mt-1.5 text-3xl font-bold tracking-tight text-[#1C1917] tabular-nums">
-          {formatINR(netBalance)}
+          {maskINR(netWorth)}
         </p>
-        <p className="mt-1 text-xs text-[#78716C]">
-          Across {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
-        </p>
+        <div className="mt-3 pt-3 border-t border-[#E8E3DC] grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+          <div>
+            <p className="text-[#78716C]">Liquid</p>
+            <p className="font-semibold text-[#1C1917]">{maskINR(liquidBalance)}</p>
+          </div>
+          <div>
+            <p className="text-[#78716C]">Investments</p>
+            <p className="font-semibold text-[#15803D]">{maskINR(investmentsTotal)}</p>
+          </div>
+          <div>
+            <p className="text-[#78716C]">Loans & Cards</p>
+            <p className="font-semibold text-[#C2410C]">{maskINR(loansAndCardsTotal)}</p>
+          </div>
+        </div>
       </div>
 
       {/* Monthly Income vs Expense Summary */}
@@ -151,7 +236,7 @@ export function HomeTab({
             <span>Income</span>
           </div>
           <p className="mt-2.5 text-lg font-bold text-[#15803D] tabular-nums">
-            {formatINR(monthlyIncome)}
+            {maskINR(monthlyIncome)}
           </p>
           <p className="text-[11px] text-[#78716C] mt-0.5">This month</p>
         </div>
@@ -162,11 +247,103 @@ export function HomeTab({
             <span>Expense</span>
           </div>
           <p className="mt-2.5 text-lg font-bold text-[#C2410C] tabular-nums">
-            {formatINR(monthlyExpense)}
+            {maskINR(monthlyExpense)}
           </p>
           <p className="text-[11px] text-[#78716C] mt-0.5">This month</p>
         </div>
       </div>
+
+      {/* Monthly Pulse Bar */}
+      <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] px-4 py-3 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium text-[#78716C]">Monthly Pulse</p>
+          <p
+            className={`text-sm font-bold tabular-nums ${
+              netCashflow.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
+            }`}
+          >
+            {privacyMasked
+              ? '₹••••••'
+              : `${netCashflow.isNegative() ? '-' : '+'}${formatINR(netCashflow.abs())}`}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onGoToBudgets}
+          className="flex-1 max-w-[160px] space-y-1 text-left hover:opacity-80 transition"
+        >
+          <div className="flex items-center justify-between text-[10px] text-[#78716C] tabular-nums">
+            <span>Budget Used</span>
+            <span>{totalBudgetLimit.greaterThan(0) ? `${budgetUsedPct.toFixed(0)}%` : '—'}</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${
+                budgetUsedPct >= 100
+                  ? 'bg-[#C2410C]'
+                  : budgetUsedPct >= 80
+                    ? 'bg-amber-600'
+                    : 'bg-[#1B4332]'
+              }`}
+              style={{ width: `${budgetUsedPct}%` }}
+            />
+          </div>
+        </button>
+      </div>
+
+      {/* Action Needed Strip */}
+      {urgentAlerts.length > 0 && (
+        <div className="rounded-2xl bg-[#FFF7ED] border border-[#C2410C]/20 p-3.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#C2410C]">
+              <AlertCircle size={14} />
+              <span>Action Needed</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                void refreshAlerts();
+                setShowAlerts(true);
+              }}
+              className="text-xs font-semibold text-[#1B4332] hover:opacity-80"
+            >
+              View all
+            </button>
+          </div>
+          <div className="space-y-1">
+            {urgentAlerts.map((a) => (
+              <p key={a.id} className="text-xs text-[#1C1917] truncate">
+                • <span className="font-medium">{a.title}</span> — {a.detail}
+              </p>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Quick Accounts Pill Strip */}
+      {quickAccounts.length > 0 && (
+        <div className="flex items-center gap-2.5 overflow-x-auto snap-x snap-mandatory touch-pan-x no-scrollbar pb-1 -mx-1 px-1">
+          {quickAccounts.map((acc) => (
+            <button
+              key={acc.id}
+              type="button"
+              onClick={() => (acc.id && onSelectAccount ? onSelectAccount(acc.id) : onGoToAccounts())}
+              className="shrink-0 snap-start rounded-xl bg-[#FFFFFF] border border-[#E8E3DC] px-3.5 py-2.5 text-left active:scale-[0.98] transition-transform min-w-[140px]"
+            >
+              <p className="text-[11px] font-medium text-[#78716C] truncate">
+                {acc.name} {acc.last4 ? `••${acc.last4}` : ''}
+              </p>
+              <p
+                className={`text-sm font-bold tabular-nums mt-0.5 ${
+                  acc.type === 'Credit Card' ? 'text-[#C2410C]' : 'text-[#1C1917]'
+                }`}
+              >
+                {maskINR(acc.balance)}
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Recent Transactions or Empty State */}
       <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4">
@@ -194,14 +371,23 @@ export function HomeTab({
                 Start by creating your first Bank, Cash, Credit Card, or Loan account.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onGoToAccounts}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold transition"
-            >
-              <Plus size={16} />
-              Create First Account
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onGoToAccounts}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold transition"
+              >
+                <Plus size={16} />
+                Create First Account
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmLoadSample(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F4F0EA] hover:bg-[#E8E3DC]/60 border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold transition"
+              >
+                Load Sample Data
+              </button>
+            </div>
           </div>
         ) : recentTransactions.length === 0 ? (
           <div className="py-8 text-center space-y-2">
@@ -234,7 +420,8 @@ export function HomeTab({
                           : cat?.name || tx.note || tx.type}
                       </p>
                       <p className="text-xs text-[#78716C] truncate">
-                        {tx.date} • {srcAcc?.name ?? 'Unknown'}
+                        {formatFriendlyDate(tx.date)} •{' '}
+                        {tx.type === 'Transfer' ? 'Account Transfer' : srcAcc?.name ?? 'Unknown'}
                         {tx.note && cat ? ` • ${tx.note}` : ''}
                       </p>
                     </div>
@@ -248,8 +435,9 @@ export function HomeTab({
                           : 'text-[#1C1917]'
                     }`}
                   >
-                    {tx.type === 'Income' ? '+' : tx.type === 'Expense' ? '-' : ''}
-                    {formatINR(tx.amount)}
+                    {privacyMasked
+                      ? '₹••••••'
+                      : `${tx.type === 'Income' ? '+' : tx.type === 'Expense' ? '-' : ''}${formatINR(tx.amount)}`}
                   </p>
                 </div>
               );
@@ -268,38 +456,125 @@ export function HomeTab({
         <Plus size={26} strokeWidth={2.5} />
       </button>
 
-      {/* Notifications Modal */}
+      {/* Notifications Sheet */}
       {showAlerts && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1C1917]/40 backdrop-blur-sm p-0 sm:p-4">
-          <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-[#E8E3DC]">
-              <h2 className="text-base font-semibold text-[#1C1917]">Notifications</h2>
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1C1917]/40 backdrop-blur-sm p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAlerts(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] max-h-[85vh] flex flex-col overflow-hidden animate-slide-up">
+            <div className="shrink-0 flex justify-center pt-2.5 pb-1 bg-[#FFFFFF]">
+              <div className="w-10 h-1 rounded-full bg-[#E8E3DC]" />
+            </div>
+            <div className="shrink-0 flex items-center justify-between px-5 pb-3 pt-1 border-b border-[#E8E3DC]">
+              <h2 className="text-base font-semibold text-[#1C1917]">Notifications & Reminders</h2>
               <button
                 type="button"
                 onClick={() => setShowAlerts(false)}
-                className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+                className="p-1.5 -mr-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
                 aria-label="Close notifications"
               >
                 <X size={18} />
               </button>
             </div>
-            <div className="p-4 space-y-2.5">
-              {alerts.length === 0 ? (
-                <p className="text-xs text-[#78716C] text-center py-6">
-                  No bill dues or high credit utilization alerts right now.
+
+            {/* Filter Pills */}
+            <div className="shrink-0 px-4 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'critical', label: 'Critical' },
+                  { id: 'upcoming', label: 'Upcoming' },
+                  { id: 'reminder', label: 'Reminders' },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  onClick={() => setAlertFilter(pill.id)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+                    alertFilter === pill.id
+                      ? 'bg-[#1B4332] text-[#FAF8F5]'
+                      : 'bg-[#F4F0EA] text-[#78716C] hover:text-[#1C1917]'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+              {filteredAlerts.length === 0 ? (
+                <p className="text-xs text-[#78716C] text-center py-8">
+                  You&apos;re all caught up! No alerts in this category.
                 </p>
               ) : (
-                alerts.map((a) => (
+                filteredAlerts.map((a) => (
                   <div
                     key={a.id}
-                    className={`rounded-xl p-3.5 border ${
-                      a.urgent
-                        ? 'bg-[#FFF7ED] border-[#C2410C]/20'
-                        : 'bg-[#FAF8F5] border-[#E8E3DC]'
+                    className={`rounded-xl p-3.5 border space-y-2.5 ${
+                      a.tier === 'critical'
+                        ? 'bg-[#FFF7ED] border-[#C2410C]/25'
+                        : a.tier === 'upcoming'
+                          ? 'bg-[#FFFBEB] border-[#B45309]/25'
+                          : 'bg-[#FAF8F5] border-[#E8E3DC]'
                     }`}
                   >
-                    <p className="text-sm font-semibold text-[#1C1917]">{a.title}</p>
-                    <p className="text-xs text-[#78716C] mt-0.5 tabular-nums">{a.detail}</p>
+                    <div>
+                      <p
+                        className={`text-sm font-semibold ${
+                          a.tier === 'critical'
+                            ? 'text-[#C2410C]'
+                            : a.tier === 'upcoming'
+                              ? 'text-[#B45309]'
+                              : 'text-[#1B4332]'
+                        }`}
+                      >
+                        {a.title}
+                      </p>
+                      <p className="text-xs text-[#1C1917] mt-0.5 tabular-nums">{a.detail}</p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dismissAlert(a.id);
+                            void refreshAlerts();
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[11px] font-medium text-[#78716C] hover:text-[#1C1917]"
+                        >
+                          Dismiss
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            snoozeAlert1Day(a.id);
+                            void refreshAlerts();
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[11px] font-medium text-[#78716C] hover:text-[#1C1917]"
+                        >
+                          <Clock size={11} />
+                          Snooze 1d
+                        </button>
+                      </div>
+
+                      {a.actionLabel && a.actionType && onNavigateAlertAction && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAlerts(false);
+                            onNavigateAlertAction(a.actionType!);
+                          }}
+                          className="px-3 py-1 rounded-lg bg-[#1B4332] text-[#FAF8F5] text-[11px] font-semibold"
+                        >
+                          {a.actionLabel}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))
               )}
@@ -307,6 +582,17 @@ export function HomeTab({
           </div>
         </div>
       )}
+      <ConfirmDialog
+        isOpen={confirmLoadSample}
+        title="Load Sample Data?"
+        message="This will populate realistic sample accounts, transactions, budgets, loans, and investments."
+        confirmLabel="Load Sample Data"
+        onConfirm={async () => {
+          await loadSampleData();
+          setConfirmLoadSample(false);
+        }}
+        onCancel={() => setConfirmLoadSample(false)}
+      />
     </div>
   );
 }

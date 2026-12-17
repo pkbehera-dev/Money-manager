@@ -3,6 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, CheckCircle2, Plus, Trash2 } from 'lucide-react';
 import { db, type LentBorrowedRecord } from '../db/schema';
 import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
+import { ConfirmDialog } from './ConfirmDialog';
+import { FormSheet } from './FormSheet';
 
 interface LentBorrowedViewProps {
   onBack: () => void;
@@ -15,6 +17,8 @@ export function LentBorrowedView({ onBack }: LentBorrowedViewProps) {
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [note, setNote] = useState('');
+  const [showNote, setShowNote] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<LentBorrowedRecord | null>(null);
 
   const records = useLiveQuery(() => db.lentBorrowed.toArray(), [], []);
   const filtered = records
@@ -37,6 +41,7 @@ export function LentBorrowedView({ onBack }: LentBorrowedViewProps) {
     setAmount('');
     setDate(new Date().toISOString().slice(0, 10));
     setNote('');
+    setShowNote(false);
     setShowForm(false);
   };
 
@@ -87,67 +92,6 @@ export function LentBorrowedView({ onBack }: LentBorrowedViewProps) {
         ))}
       </div>
 
-      {showForm && (
-        <form
-          onSubmit={handleAdd}
-          className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3"
-        >
-          <p className="text-sm font-semibold text-[#1C1917]">
-            {tab === 'Lent' ? 'Add Money Lent' : 'Add Money Borrowed'}
-          </p>
-          <input
-            type="text"
-            placeholder="Person name"
-            value={person}
-            onChange={(e) => setPerson(e.target.value)}
-            required
-            className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-          />
-          <div className="grid grid-cols-2 gap-2.5">
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              inputMode="decimal"
-              placeholder="Amount (₹)"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              required
-              className="px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-            />
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              required
-              className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-            />
-          </div>
-          <input
-            type="text"
-            placeholder="Optional note"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-          />
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className="flex-1 py-2 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold"
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowForm(false)}
-              className="px-4 py-2 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
       {filtered.length === 0 ? (
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-8 text-center text-xs text-[#78716C]">
           No {tab === 'Lent' ? 'lent' : 'borrowed'} records yet. Tap + to add one.
@@ -195,7 +139,7 @@ export function LentBorrowedView({ onBack }: LentBorrowedViewProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => deleteRecord(rec.id)}
+                  onClick={() => setConfirmDelete(rec)}
                   className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
                   aria-label="Delete record"
                 >
@@ -216,6 +160,83 @@ export function LentBorrowedView({ onBack }: LentBorrowedViewProps) {
       >
         <Plus size={26} strokeWidth={2.5} />
       </button>
+
+      <FormSheet
+        isOpen={showForm}
+        title={tab === 'Lent' ? 'Add Money Lent' : 'Add Money Borrowed'}
+        submitLabel="Save"
+        onClose={() => setShowForm(false)}
+        onSubmit={handleAdd}
+      >
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">Person</label>
+          <input
+            type="text"
+            placeholder="Person name"
+            value={person}
+            onChange={(e) => setPerson(e.target.value)}
+            required
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">Amount (₹)</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0.01"
+              inputMode="decimal"
+              placeholder="0.00"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">On Date</label>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              required
+              className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+        </div>
+        {!showNote ? (
+          <button
+            type="button"
+            onClick={() => setShowNote(true)}
+            className="text-xs font-medium text-[#1B4332] hover:opacity-80"
+          >
+            + Add optional note
+          </button>
+        ) : (
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">Note</label>
+            <input
+              type="text"
+              placeholder="Optional note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+        )}
+      </FormSheet>
+
+      <ConfirmDialog
+        isOpen={Boolean(confirmDelete)}
+        title="Delete Record?"
+        message={`Are you sure you want to delete this record for "${confirmDelete?.person ?? ''}"?`}
+        onConfirm={async () => {
+          await deleteRecord(confirmDelete?.id);
+          setConfirmDelete(null);
+        }}
+        onCancel={() => setConfirmDelete(null)}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
 } from '../db/schema';
 import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
 import { ConfirmDialog } from './ConfirmDialog';
+import { FormSheet } from './FormSheet';
 
 interface RecurringViewProps {
   accounts: Account[];
@@ -32,6 +33,7 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
   const [nextDate, setNextDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [autoExecute, setAutoExecute] = useState(true);
   const [note, setNote] = useState('');
+  const [showNote, setShowNote] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<RecurringRecord | null>(null);
 
   const items = useLiveQuery(() => db.recurring.toArray(), [], []);
@@ -49,6 +51,7 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
     setNextDate(new Date().toISOString().slice(0, 10));
     setAutoExecute(true);
     setNote('');
+    setShowNote(false);
     setShowForm(false);
   };
 
@@ -97,197 +100,6 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
         </button>
       </div>
 
-      {showForm && (
-        <form
-          onSubmit={handleSave}
-          className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3"
-        >
-          {/* 3 Tabs: Expenses, Income, Transfer */}
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC]">
-            {(
-              [
-                { id: 'Expense', label: 'Expenses' },
-                { id: 'Income', label: 'Income' },
-                { id: 'Transfer', label: 'Transfer' },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  setType(t.id);
-                  setCategoryId(undefined);
-                }}
-                className={`py-2 rounded-lg text-xs font-semibold transition ${
-                  type === t.id
-                    ? 'bg-[#FFFFFF] text-[#1B4332] border border-[#E8E3DC]'
-                    : 'text-[#78716C] hover:text-[#1C1917]'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          <input
-            type="text"
-            placeholder="Name (e.g., Netflix, Rent, SIP)"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-            className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-          />
-
-          <input
-            type="number"
-            step="0.01"
-            min="0.01"
-            inputMode="decimal"
-            placeholder="Amount (₹)"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            required
-            className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-          />
-
-          {type !== 'Transfer' ? (
-            <div className="grid grid-cols-2 gap-2.5">
-              <select
-                value={categoryId ?? ''}
-                onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : undefined)}
-                className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-              >
-                <option value="">Category</option>
-                {filteredCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={accountId}
-                onChange={(e) => setAccountId(Number(e.target.value))}
-                required
-                className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-              >
-                <option value={0}>Select account</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2.5">
-              <select
-                value={accountId}
-                onChange={(e) => setAccountId(Number(e.target.value))}
-                required
-                className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-              >
-                <option value={0}>From account</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={toAccountId}
-                onChange={(e) => setToAccountId(Number(e.target.value))}
-                required
-                className="px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-              >
-                <option value={0}>To account</option>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="block text-[11px] font-medium text-[#78716C] mb-1">Repeats</label>
-              <select
-                value={frequency}
-                onChange={(e) => setFrequency(e.target.value as RecurringFrequency)}
-                className="w-full px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-              >
-                {FREQUENCIES.map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
-                First Payment
-              </label>
-              <input
-                type="date"
-                value={nextDate}
-                onChange={(e) => setNextDate(e.target.value)}
-                required
-                className="w-full px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-              />
-            </div>
-          </div>
-
-          {/* Auto-execute Toggle */}
-          <div className="flex items-center justify-between rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] px-3.5 py-2.5">
-            <div>
-              <p className="text-xs font-semibold text-[#1C1917]">Auto-record on due date</p>
-              <p className="text-[11px] text-[#78716C]">
-                {autoExecute ? 'Automatically adds transaction' : 'Notifies 7, 3, 1 days before'}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAutoExecute((v) => !v)}
-              className={`w-11 h-6 rounded-full transition p-0.5 ${
-                autoExecute ? 'bg-[#1B4332]' : 'bg-[#E8E3DC]'
-              }`}
-              aria-label="Toggle auto-record"
-            >
-              <div
-                className={`w-5 h-5 rounded-full bg-[#FFFFFF] transition-transform ${
-                  autoExecute ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-
-          <input
-            type="text"
-            placeholder="Optional note"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-          />
-
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className="flex-1 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold"
-            >
-              Save Recurring
-            </button>
-            <button
-              type="button"
-              onClick={resetForm}
-              className="px-4 py-2.5 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
       {items.length === 0 ? (
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-8 text-center text-xs text-[#78716C]">
           No recurring payments or subscriptions yet.
@@ -334,6 +146,215 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
           ))}
         </div>
       )}
+
+      <FormSheet
+        isOpen={showForm}
+        title="New Recurring Payment"
+        submitLabel="Save Recurring"
+        onClose={resetForm}
+        onSubmit={handleSave}
+      >
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC]">
+          {(
+            [
+              { id: 'Expense', label: 'Expenses' },
+              { id: 'Income', label: 'Income' },
+              { id: 'Transfer', label: 'Transfer' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setType(t.id);
+                setCategoryId(undefined);
+              }}
+              className={`py-2 rounded-lg text-xs font-semibold transition ${
+                type === t.id
+                  ? 'bg-[#FFFFFF] text-[#1B4332] border border-[#E8E3DC]'
+                  : 'text-[#78716C] hover:text-[#1C1917]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">Name</label>
+          <input
+            type="text"
+            placeholder="e.g., Netflix, Rent, SIP"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+          />
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">Amount (₹)</label>
+          <input
+            type="number"
+            step="0.01"
+            min="0.01"
+            inputMode="decimal"
+            placeholder="0.00"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            required
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+          />
+        </div>
+
+        {type !== 'Transfer' ? (
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">Category</label>
+              <select
+                value={categoryId ?? ''}
+                onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : undefined)}
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              >
+                <option value="">Uncategorized</option>
+                {filteredCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">Account</label>
+              <select
+                value={accountId}
+                onChange={(e) => setAccountId(Number(e.target.value))}
+                required
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              >
+                <option value={0}>Select account</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+                From Account
+              </label>
+              <select
+                value={accountId}
+                onChange={(e) => setAccountId(Number(e.target.value))}
+                required
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              >
+                <option value={0}>From account</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+                To Account
+              </label>
+              <select
+                value={toAccountId}
+                onChange={(e) => setToAccountId(Number(e.target.value))}
+                required
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              >
+                <option value={0}>To account</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">Repeats</label>
+            <select
+              value={frequency}
+              onChange={(e) => setFrequency(e.target.value as RecurringFrequency)}
+              className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            >
+              {FREQUENCIES.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+              First Payment
+            </label>
+            <input
+              type="date"
+              value={nextDate}
+              onChange={(e) => setNextDate(e.target.value)}
+              required
+              className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] px-3.5 py-2.5">
+          <div>
+            <p className="text-xs font-semibold text-[#1C1917]">Auto-record on due date</p>
+            <p className="text-[11px] text-[#78716C]">
+              {autoExecute ? 'Automatically adds transaction' : 'Notifies 7, 3, 1 days before'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAutoExecute((v) => !v)}
+            className={`w-11 h-6 rounded-full transition p-0.5 ${
+              autoExecute ? 'bg-[#1B4332]' : 'bg-[#E8E3DC]'
+            }`}
+            aria-label="Toggle auto-record"
+          >
+            <div
+              className={`w-5 h-5 rounded-full bg-[#FFFFFF] transition-transform ${
+                autoExecute ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        {!showNote ? (
+          <button
+            type="button"
+            onClick={() => setShowNote(true)}
+            className="text-xs font-medium text-[#1B4332] hover:opacity-80"
+          >
+            + Add optional note
+          </button>
+        ) : (
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">Note</label>
+            <input
+              type="text"
+              placeholder="Optional note"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+        )}
+      </FormSheet>
 
       <ConfirmDialog
         isOpen={Boolean(confirmDelete)}

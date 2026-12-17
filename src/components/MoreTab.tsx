@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  BarChart3,
+  Bell,
   CalendarClock,
   ChevronRight,
   Download,
@@ -9,10 +9,12 @@ import {
   HandCoins,
   Landmark,
   Percent,
+  PieChart,
   Plus,
   Settings,
   Tag,
   Trash2,
+  TrendingUp,
   Upload,
   Wifi,
   WifiOff,
@@ -21,8 +23,10 @@ import {
   db,
   deleteCategoryAtomic,
   eraseAllData,
+  isSystemCategory,
   loadSampleData,
   type Account,
+  type Budget,
   type Category,
   type CategoryType,
   type TransactionRecord,
@@ -41,32 +45,47 @@ import {
 } from '../utils/icons';
 import { AccountsCardsView } from './AccountsCardsView';
 import { LentBorrowedView } from './LentBorrowedView';
-import { InsightsView } from './InsightsView';
 import { LoansEmiView } from './LoansEmiView';
 import { RecurringView } from './RecurringView';
+import { InvestmentsView } from './InvestmentsView';
+import { BudgetTab } from './BudgetTab';
+import { FormSheet } from './FormSheet';
+import { ConfirmDialog } from './ConfirmDialog';
+import {
+  getAlertPreferences,
+  markBackupCompleted,
+  saveAlertPreferences,
+  type AlertPreferences,
+} from '../utils/alerts';
 
 export type MoreSection =
   | 'menu'
   | 'accounts'
-  | 'insights'
+  | 'investments'
+  | 'budgets'
   | 'categories'
   | 'recurring'
   | 'loans'
   | 'lent'
+  | 'notifications'
   | 'settings';
 
 interface MoreTabProps {
   accounts: Account[];
   categories: Category[];
   transactions: TransactionRecord[];
+  budgets: Budget[];
   initialSection?: MoreSection;
+  onSelectAccount?: (accountId: number) => void;
 }
 
 export function MoreTab({
   accounts,
   categories,
   transactions,
+  budgets,
   initialSection = 'menu',
+  onSelectAccount,
 }: MoreTabProps) {
   const [section, setSection] = useState<MoreSection>(initialSection);
   const [isOnline, setIsOnline] = useState(() =>
@@ -87,6 +106,8 @@ export function MoreTab({
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmErase, setConfirmErase] = useState(false);
+  const [confirmLoadSample, setConfirmLoadSample] = useState(false);
+  const [alertPrefs, setAlertPrefs] = useState<AlertPreferences>(() => getAlertPreferences());
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -134,6 +155,7 @@ export function MoreTab({
     setStatusMsg('');
     const payload = await exportBackupJSON();
     downloadBackupFile(payload);
+    markBackupCompleted();
     setStatusMsg('Backup exported successfully.');
   };
 
@@ -173,7 +195,29 @@ export function MoreTab({
   };
 
   if (section === 'accounts') {
-    return <AccountsCardsView accounts={accounts} onBack={() => setSection('menu')} />;
+    return (
+      <AccountsCardsView
+        accounts={accounts}
+        onBack={() => setSection('menu')}
+        onSelectAccount={onSelectAccount}
+      />
+    );
+  }
+
+  if (section === 'investments') {
+    return <InvestmentsView accounts={accounts} onBack={() => setSection('menu')} />;
+  }
+
+  if (section === 'budgets') {
+    return (
+      <BudgetTab
+        categories={categories}
+        transactions={transactions}
+        budgets={budgets}
+        onGoToCategories={() => setSection('categories')}
+        onBack={() => setSection('menu')}
+      />
+    );
   }
 
   if (section === 'lent') {
@@ -189,17 +233,6 @@ export function MoreTab({
       <RecurringView
         accounts={accounts}
         categories={categories}
-        onBack={() => setSection('menu')}
-      />
-    );
-  }
-
-  if (section === 'insights') {
-    return (
-      <InsightsView
-        accounts={accounts}
-        categories={categories}
-        transactions={transactions}
         onBack={() => setSection('menu')}
       />
     );
@@ -233,94 +266,6 @@ export function MoreTab({
           </button>
         </div>
 
-        {showCatForm && (
-          <form
-            onSubmit={handleSaveCategory}
-            className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3"
-          >
-            <p className="text-sm font-semibold text-[#1C1917]">
-              {editingCat ? 'Edit Category' : 'New Category'}
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              {(['Expense', 'Income'] as CategoryType[]).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setCatType(t)}
-                  className={`py-2 rounded-xl text-xs font-semibold border ${
-                    catType === t
-                      ? t === 'Expense'
-                        ? 'bg-[#FFF7ED] text-[#C2410C] border-[#C2410C]/30'
-                        : 'bg-[#ECFDF5] text-[#15803D] border-[#15803D]/30'
-                      : 'bg-[#FAF8F5] text-[#78716C] border-[#E8E3DC]'
-                  }`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-            <input
-              type="text"
-              placeholder="Category name (e.g., Groceries, Salary)"
-              value={catName}
-              onChange={(e) => setCatName(e.target.value)}
-              required
-              className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
-            />
-            <div>
-              <p className="text-xs text-[#78716C] mb-1.5">Color</p>
-              <div className="flex flex-wrap gap-2">
-                {CATEGORY_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setCatColor(c)}
-                    className={`w-7 h-7 rounded-full border-2 transition ${
-                      catColor === c ? 'border-[#1C1917] scale-110' : 'border-transparent'
-                    }`}
-                    style={{ backgroundColor: c }}
-                    aria-label={`Color ${c}`}
-                  />
-                ))}
-              </div>
-            </div>
-            <div>
-              <p className="text-xs text-[#78716C] mb-1.5">Icon</p>
-              <div className="flex flex-wrap gap-2">
-                {CATEGORY_ICON_KEYS.map((iconKey) => (
-                  <button
-                    key={iconKey}
-                    type="button"
-                    onClick={() => setCatIcon(iconKey)}
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center border ${
-                      catIcon === iconKey
-                        ? 'bg-[#F4F0EA] border-[#1B4332]'
-                        : 'bg-[#FAF8F5] border-[#E8E3DC]'
-                    }`}
-                  >
-                    <CategoryIcon icon={iconKey} color={catColor} size={17} />
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <button
-                type="submit"
-                className="flex-1 py-2 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold"
-              >
-                {editingCat ? 'Update' : 'Create'}
-              </button>
-              <button
-                type="button"
-                onClick={resetCatForm}
-                className="px-4 py-2 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-
         {categories.length === 0 ? (
           <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-6 text-center text-xs text-[#78716C]">
             No categories created yet.
@@ -339,34 +284,248 @@ export function MoreTab({
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingCat(cat);
-                      setCatName(cat.name);
-                      setCatType(cat.type);
-                      setCatColor(cat.color);
-                      setCatIcon(cat.icon);
-                      setShowCatForm(true);
-                    }}
-                    className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
-                    aria-label="Edit category"
-                  >
-                    <Edit2 size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => cat.id && deleteCategoryAtomic(cat.id)}
-                    className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
-                    aria-label="Delete category"
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  {isSystemCategory(cat) ? (
+                    <span className="px-2 py-0.5 rounded-full bg-[#F4F0EA] border border-[#E8E3DC] text-[10px] font-semibold text-[#78716C]">
+                      System
+                    </span>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingCat(cat);
+                          setCatName(cat.name);
+                          setCatType(cat.type);
+                          setCatColor(cat.color);
+                          setCatIcon(cat.icon);
+                          setShowCatForm(true);
+                        }}
+                        className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+                        aria-label="Edit category"
+                      >
+                        <Edit2 size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => cat.id && deleteCategoryAtomic(cat.id)}
+                        className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
+                        aria-label="Delete category"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             ))}
           </div>
         )}
+
+        <FormSheet
+          isOpen={showCatForm}
+          title={editingCat ? 'Edit Category' : 'New Category'}
+          submitLabel={editingCat ? 'Update' : 'Create'}
+          onClose={resetCatForm}
+          onSubmit={handleSaveCategory}
+        >
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">Type</label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['Expense', 'Income'] as CategoryType[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setCatType(t)}
+                  className={`py-2 rounded-xl text-xs font-semibold border ${
+                    catType === t
+                      ? t === 'Expense'
+                        ? 'bg-[#FFF7ED] text-[#C2410C] border-[#C2410C]/30'
+                        : 'bg-[#ECFDF5] text-[#15803D] border-[#15803D]/30'
+                      : 'bg-[#FAF8F5] text-[#78716C] border-[#E8E3DC]'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+              Category Name
+            </label>
+            <input
+              type="text"
+              placeholder="e.g., Groceries, Salary"
+              value={catName}
+              onChange={(e) => setCatName(e.target.value)}
+              required
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1.5">Color</label>
+            <div className="flex flex-wrap gap-2">
+              {CATEGORY_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCatColor(c)}
+                  className={`w-7 h-7 rounded-full border-2 transition ${
+                    catColor === c ? 'border-[#1C1917] scale-110' : 'border-transparent'
+                  }`}
+                  style={{ backgroundColor: c }}
+                  aria-label={`Color ${c}`}
+                />
+              ))}
+            </div>
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1.5">Icon</label>
+            <div className="flex flex-wrap gap-2">
+              {CATEGORY_ICON_KEYS.map((iconKey) => (
+                <button
+                  key={iconKey}
+                  type="button"
+                  onClick={() => setCatIcon(iconKey)}
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center border ${
+                    catIcon === iconKey
+                      ? 'bg-[#F4F0EA] border-[#1B4332]'
+                      : 'bg-[#FAF8F5] border-[#E8E3DC]'
+                  }`}
+                >
+                  <CategoryIcon icon={iconKey} color={catColor} size={17} />
+                </button>
+              ))}
+            </div>
+          </div>
+        </FormSheet>
+      </div>
+    );
+  }
+
+  if (section === 'notifications') {
+    const updatePrefs = (patch: Partial<AlertPreferences>) => {
+      const next = { ...alertPrefs, ...patch };
+      setAlertPrefs(next);
+      saveAlertPreferences(next);
+    };
+
+    const handleEnableBrowserAlerts = async () => {
+      if (typeof Notification === 'undefined') return;
+      const perm = await Notification.requestPermission();
+      updatePrefs({ browserAlertsEnabled: perm === 'granted' });
+    };
+
+    return (
+      <div className="space-y-4 pb-24">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSection('menu')}
+            className="p-1.5 -ml-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+            aria-label="Back"
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <h1 className="text-lg font-bold text-[#1C1917]">Notifications & Reminders</h1>
+        </div>
+
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC]">
+          {(
+            [
+              {
+                key: 'enableCritical',
+                title: 'Critical Alerts',
+                desc: 'Shortfalls, over-budget, negative balance, high card utilization',
+              },
+              {
+                key: 'enableUpcoming',
+                title: 'Upcoming Due',
+                desc: 'Card bills, statement day, loan EMIs, FD maturity',
+              },
+              {
+                key: 'enableReminders',
+                title: 'Reminders & Hygiene',
+                desc: '80% budget warning, stale MF, EPF, backup overdue',
+              },
+            ] as const
+          ).map((item) => {
+            const active = alertPrefs[item.key];
+            return (
+              <div key={item.key} className="p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium text-[#1C1917]">{item.title}</p>
+                  <p className="text-xs text-[#78716C]">{item.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => updatePrefs({ [item.key]: !active })}
+                  className={`w-11 h-6 rounded-full transition p-0.5 shrink-0 ${
+                    active ? 'bg-[#1B4332]' : 'bg-[#E8E3DC]'
+                  }`}
+                  aria-label={`Toggle ${item.title}`}
+                >
+                  <div
+                    className={`w-5 h-5 rounded-full bg-[#FFFFFF] transition-transform ${
+                      active ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+              Minimum Balance Alert Threshold (₹)
+            </label>
+            <input
+              type="number"
+              step="1"
+              min="0"
+              inputMode="decimal"
+              placeholder="e.g., 2000 (optional)"
+              value={alertPrefs.minBalanceThreshold}
+              onChange={(e) => updatePrefs({ minBalanceThreshold: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+              Large Expense Alert Threshold (₹)
+            </label>
+            <input
+              type="number"
+              step="1"
+              min="0"
+              inputMode="decimal"
+              placeholder="e.g., 5000 (optional)"
+              value={alertPrefs.largeExpenseThreshold}
+              onChange={(e) => updatePrefs({ largeExpenseThreshold: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-[#1C1917]">Browser / OS Alerts</p>
+            <p className="text-xs text-[#78716C]">
+              {alertPrefs.browserAlertsEnabled
+                ? 'Enabled for instant triggers'
+                : 'Allow native PWA notifications'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleEnableBrowserAlerts()}
+            className="px-3.5 py-2 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold shrink-0"
+          >
+            {alertPrefs.browserAlertsEnabled ? 'Enabled' : 'Enable Browser Alerts'}
+          </button>
+        </div>
       </div>
     );
   }
@@ -471,52 +630,48 @@ export function MoreTab({
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
           <button
             type="button"
-            onClick={async () => {
-              await loadSampleData();
-              setStatusMsg('Sample data loaded.');
-              setErrorMsg('');
-            }}
+            onClick={() => setConfirmLoadSample(true)}
             className="w-full py-2.5 px-4 rounded-xl bg-[#F4F0EA] hover:bg-[#E8E3DC]/60 border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold transition"
           >
             Load Sample Data
           </button>
 
-          {!confirmErase ? (
-            <button
-              type="button"
-              onClick={() => setConfirmErase(true)}
-              className="w-full py-2.5 px-4 rounded-xl bg-[#FFF7ED] hover:bg-[#FFF7ED]/80 border border-[#C2410C]/20 text-[#C2410C] text-xs font-semibold transition"
-            >
-              Erase All Data
-            </button>
-          ) : (
-            <div className="rounded-xl bg-[#FFF7ED] border border-[#C2410C]/30 p-3 space-y-2">
-              <p className="text-xs text-[#C2410C] font-medium">
-                This will permanently delete all accounts, transactions, budgets, and records.
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await eraseAllData();
-                    setConfirmErase(false);
-                    setStatusMsg('All data erased.');
-                  }}
-                  className="flex-1 py-1.5 rounded-lg bg-[#C2410C] text-white text-xs font-semibold"
-                >
-                  Confirm Erase
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmErase(false)}
-                  className="px-3 py-1.5 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => setConfirmErase(true)}
+            className="w-full py-2.5 px-4 rounded-xl bg-[#FFF7ED] hover:bg-[#FFF7ED]/80 border border-[#C2410C]/20 text-[#C2410C] text-xs font-semibold transition"
+          >
+            Erase All Data
+          </button>
         </div>
+
+        <ConfirmDialog
+          isOpen={confirmLoadSample}
+          title="Load Sample Data?"
+          message="This will replace your current data with realistic sample accounts, transactions, budgets, loans, and investments."
+          confirmLabel="Load Sample Data"
+          onConfirm={async () => {
+            await loadSampleData();
+            setConfirmLoadSample(false);
+            setStatusMsg('Sample data loaded.');
+            setErrorMsg('');
+          }}
+          onCancel={() => setConfirmLoadSample(false)}
+        />
+
+        <ConfirmDialog
+          isOpen={confirmErase}
+          title="Erase All Data?"
+          message="This will permanently delete all accounts, transactions, budgets, loans, and investments."
+          confirmLabel="Confirm Erase"
+          onConfirm={async () => {
+            await eraseAllData();
+            setConfirmErase(false);
+            setStatusMsg('All data erased.');
+            setErrorMsg('');
+          }}
+          onCancel={() => setConfirmErase(false)}
+        />
 
         {statusMsg && (
           <p className="text-xs text-[#15803D] bg-[#ECFDF5] border border-[#15803D]/20 rounded-lg px-3 py-2">
@@ -535,11 +690,13 @@ export function MoreTab({
   // Main Row-Format Menu
   const menuRows = [
     { id: 'accounts' as const, label: 'Accounts & Cards', icon: Landmark },
-    { id: 'insights' as const, label: 'Insights', icon: BarChart3 },
+    { id: 'investments' as const, label: 'Investments', icon: TrendingUp },
+    { id: 'budgets' as const, label: 'Budgets & Goals', icon: PieChart },
     { id: 'categories' as const, label: 'Categories', icon: Tag },
     { id: 'recurring' as const, label: 'Recurring & Subscriptions', icon: CalendarClock },
     { id: 'loans' as const, label: 'Loans & EMI', icon: Percent },
     { id: 'lent' as const, label: 'Lent & Borrowed', icon: HandCoins },
+    { id: 'notifications' as const, label: 'Notifications & Reminders', icon: Bell },
     { id: 'settings' as const, label: 'Settings', icon: Settings },
   ];
 
@@ -570,21 +727,33 @@ export function MoreTab({
       </div>
 
       {/* Online / Offline & Version Footer */}
-      <div className="rounded-2xl bg-[#F4F0EA] border border-[#E8E3DC] px-4 py-3 flex items-center justify-between text-xs text-[#78716C]">
-        <div className="flex items-center gap-2">
-          {isOnline ? (
-            <>
-              <Wifi size={15} className="text-[#15803D]" />
-              <span className="font-medium text-[#15803D]">Online</span>
-            </>
-          ) : (
-            <>
-              <WifiOff size={15} className="text-[#C2410C]" />
-              <span className="font-medium text-[#C2410C]">Offline</span>
-            </>
-          )}
+      <div className="rounded-2xl bg-[#F4F0EA] border border-[#E8E3DC] px-4 py-3 space-y-1.5 text-xs text-[#78716C]">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            {isOnline ? (
+              <>
+                <Wifi size={15} className="text-[#15803D]" />
+                <span className="font-medium text-[#15803D]">Online</span>
+              </>
+            ) : (
+              <>
+                <WifiOff size={15} className="text-[#C2410C]" />
+                <span className="font-medium text-[#C2410C]">Offline</span>
+              </>
+            )}
+          </div>
+          <span className="font-medium tabular-nums">v1.0.0</span>
         </div>
-        <span className="font-medium tabular-nums">v1.0.0</span>
+        <p className="text-[11px] text-[#78716C] tabular-nums">
+          Last updated:{' '}
+          {new Date().toLocaleString('en-IN', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+          })}
+        </p>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, CreditCard, Edit2, Landmark, Plus, Trash2, Wallet } from 'lucide-react';
+import { ArchiveRestore, ArrowLeft, CreditCard, Landmark, Plus, Trash2, Wallet } from 'lucide-react';
 import {
   createLoanAccountAtomic,
   db,
@@ -12,10 +12,12 @@ import { formatINR, toDecimal } from '../utils/currency';
 import { compressIconFromUrl } from '../utils/iconCompress';
 import { calculateLoanSummary } from '../utils/loan';
 import { ConfirmDialog } from './ConfirmDialog';
+import { FormSheet } from './FormSheet';
 
 interface AccountsCardsViewProps {
   accounts: Account[];
   onBack: () => void;
+  onSelectAccount?: (accountId: number) => void;
 }
 
 function formatOrdinalDay(day: number): string {
@@ -33,8 +35,9 @@ function formatOrdinalDay(day: number): string {
   }
 }
 
-export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) {
+export function AccountsCardsView({ accounts, onBack, onSelectAccount }: AccountsCardsViewProps) {
   const [showForm, setShowForm] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [editingAcc, setEditingAcc] = useState<Account | null>(null);
 
   const [name, setName] = useState('');
@@ -43,6 +46,7 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
   const [iconUrl, setIconUrl] = useState('');
   const [iconInput, setIconInput] = useState('');
   const [compressingIcon, setCompressingIcon] = useState(false);
+  const [showIconInput, setShowIconInput] = useState(false);
   const [balance, setBalance] = useState('');
   const [confirmDeleteAcc, setConfirmDeleteAcc] = useState<Account | null>(null);
   const [cardLimit, setCardLimit] = useState('');
@@ -70,6 +74,7 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
     setIconUrl('');
     setIconInput('');
     setCompressingIcon(false);
+    setShowIconInput(false);
     setBalance('');
     setCardLimit('');
     setStatementDay('');
@@ -146,7 +151,7 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
     resetForm();
   };
 
-  const startEdit = (acc: Account) => {
+  const _startEdit = (acc: Account) => { void _startEdit;
     setEditingAcc(acc);
     setName(acc.name);
     setType(acc.type);
@@ -183,10 +188,11 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
     }
   };
 
-  const bankAccounts = accounts.filter((a) => a.type === 'Bank');
-  const otherAccounts = accounts.filter((a) => a.type === 'Others' || a.type === 'Cash');
-  const cardAccounts = accounts.filter((a) => a.type === 'Credit Card');
-  const loanAccounts = accounts.filter((a) => a.type === 'Loan');
+  const activeAccounts = accounts.filter((a) => !a.archived);
+  const archivedAccounts = accounts.filter((a) => Boolean(a.archived));
+  const bankAccounts = activeAccounts.filter((a) => a.type === 'Bank');
+  const otherAccounts = activeAccounts.filter((a) => a.type === 'Others' || a.type === 'Cash');
+  const cardAccounts = activeAccounts.filter((a) => a.type === 'Credit Card');
 
   const renderAccountRow = (acc: Account) => {
     const hasLimit =
@@ -203,7 +209,11 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
     const barWidth = Math.min(100, Math.max(0, usedPct));
 
     return (
-      <div key={acc.id} className="p-3.5 space-y-2.5">
+      <div
+        key={acc.id}
+        onClick={() => acc.id && onSelectAccount && onSelectAccount(acc.id)}
+        className={`p-3.5 space-y-2.5 ${onSelectAccount ? 'cursor-pointer hover:bg-[#FAF8F5] transition' : ''}`}
+      >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332] shrink-0 overflow-hidden">
@@ -222,7 +232,7 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
               )}
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-medium text-[#1C1917] truncate">
+              <p className="text-sm font-medium text-[#1C1917] break-words">
                 {acc.name} {acc.last4 ? `••${acc.last4}` : ''}
               </p>
               {acc.type === 'Credit Card' ? (
@@ -280,15 +290,10 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
             )}
             <button
               type="button"
-              onClick={() => startEdit(acc)}
-              className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
-              aria-label="Edit account"
-            >
-              <Edit2 size={15} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDeleteAcc(acc)}
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmDeleteAcc(acc);
+              }}
               className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
               aria-label="Delete account"
             >
@@ -660,7 +665,6 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
           { title: 'Bank Accounts', list: bankAccounts },
           { title: 'Others', list: otherAccounts },
           { title: 'Cards', list: cardAccounts },
-          { title: 'Loans', list: loanAccounts },
         ].map((group) =>
           group.list.length > 0 ? (
             <div key={group.title} className="space-y-1.5">
@@ -671,12 +675,207 @@ export function AccountsCardsView({ accounts, onBack }: AccountsCardsViewProps) 
             </div>
           ) : null
         )}
-        {accounts.length === 0 && (
+        {activeAccounts.length === 0 && (
           <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-6 text-center text-xs text-[#78716C]">
-            No accounts added yet.
+            No active accounts.
+          </div>
+        )}
+
+        {archivedAccounts.length > 0 && (
+          <div className="pt-2 space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowArchived((s) => !s)}
+              className="text-xs font-semibold text-[#1B4332] hover:opacity-80 px-1"
+            >
+              {showArchived
+                ? `Hide Archived (${archivedAccounts.length})`
+                : `Show Archived (${archivedAccounts.length})`}
+            </button>
+
+            {showArchived && (
+              <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC]">
+                {archivedAccounts.map((acc) => (
+                  <div key={acc.id} className="p-3.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[#78716C] break-words">
+                        {acc.name} {acc.last4 ? `••${acc.last4}` : ''}
+                      </p>
+                      <p className="text-xs text-[#78716C] tabular-nums">
+                        {acc.type} • {formatINR(acc.balance)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => acc.id && db.accounts.update(acc.id, { archived: false })}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-xs font-semibold text-[#1B4332] hover:bg-[#E8E3DC]/60 shrink-0"
+                    >
+                      <ArchiveRestore size={14} />
+                      Unarchive
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>
+
+      <FormSheet
+        isOpen={showForm}
+        title={editingAcc ? 'Edit Account' : 'New Account'}
+        submitLabel={editingAcc ? 'Update' : 'Create'}
+        onClose={resetForm}
+        onSubmit={handleSave}
+      >
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC]">
+          {(
+            [
+              { id: 'Bank', label: 'Bank' },
+              { id: 'Others', label: 'Others' },
+              { id: 'Credit Card', label: 'Cards' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setType(t.id)}
+              className={`py-2 rounded-lg text-xs font-semibold transition ${
+                type === t.id
+                  ? 'bg-[#FFFFFF] text-[#1B4332] border border-[#E8E3DC]'
+                  : 'text-[#78716C] hover:text-[#1C1917]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">Account Name</label>
+          <input
+            type="text"
+            placeholder="e.g., HDFC Savings, Axis Ace"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            required
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+          />
+        </div>
+
+        {(type === 'Bank' || type === 'Credit Card') && (
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+              Last 4 Digits (Optional)
+            </label>
+            <input
+              type="text"
+              maxLength={4}
+              inputMode="numeric"
+              placeholder="e.g., 4821"
+              value={last4}
+              onChange={(e) => setLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+        )}
+
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+            {type === 'Credit Card' ? 'Amount You Owe Now (₹)' : 'Current Balance (₹)'}
+          </label>
+          <input
+            type="number"
+            step="0.01"
+            inputMode="decimal"
+            placeholder="0.00"
+            value={balance}
+            onChange={(e) => setBalance(e.target.value)}
+            required
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+          />
+        </div>
+
+        {type === 'Credit Card' && (
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">Limit (₹)</label>
+              <input
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                placeholder="100000"
+                value={cardLimit}
+                onChange={(e) => setCardLimit(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-xs text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">Stmt Day</label>
+              <input
+                type="number"
+                min="1"
+                max="31"
+                placeholder="15"
+                value={statementDay}
+                onChange={(e) => setStatementDay(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-xs text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">Due Day</label>
+              <input
+                type="number"
+                min="1"
+                max="31"
+                placeholder="5"
+                value={dueDate}
+                onChange={(e) => setDueDate(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-xs text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              />
+            </div>
+          </div>
+        )}
+
+        {!showIconInput && !iconUrl ? (
+          <button
+            type="button"
+            onClick={() => setShowIconInput(true)}
+            className="text-xs font-medium text-[#1B4332] hover:opacity-80"
+          >
+            + Add optional icon link
+          </button>
+        ) : (
+          <div>
+            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+              Icon Link (Optional)
+            </label>
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center shrink-0 overflow-hidden">
+                {iconUrl ? (
+                  <img src={iconUrl} alt="Icon preview" className="w-full h-full object-cover" />
+                ) : (
+                  <Landmark size={16} className="text-[#78716C]" />
+                )}
+              </div>
+              <input
+                type="url"
+                placeholder={compressingIcon ? 'Compressing icon...' : 'Paste icon link'}
+                value={iconInput}
+                onChange={(e) => void handleIconLinkChange(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text');
+                  if (pasted) {
+                    e.preventDefault();
+                    void handleIconLinkChange(pasted);
+                  }
+                }}
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              />
+            </div>
+          </div>
+        )}
+      </FormSheet>
 
       <ConfirmDialog
         isOpen={Boolean(confirmDeleteAcc)}
