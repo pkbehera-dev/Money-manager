@@ -461,12 +461,7 @@ export async function payLoanEmiAtomic(params: {
 export async function eraseAllData(): Promise<void> {
   await db.transaction(
     'rw',
-    db.accounts,
-    db.categories,
-    db.transactions,
-    db.budgets,
-    db.lentBorrowed,
-    db.recurring,
+    [db.accounts, db.categories, db.transactions, db.budgets, db.lentBorrowed, db.recurring],
     async () => {
       await Promise.all([
         db.accounts.clear(),

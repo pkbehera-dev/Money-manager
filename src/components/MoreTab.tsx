@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import Decimal from 'decimal.js';
 import {
   ArrowLeft,
   BarChart3,
@@ -35,7 +34,6 @@ import {
   validateBackupPayload,
   type BackupPayload,
 } from '../utils/backup';
-import { formatINR, toDecimal } from '../utils/currency';
 import {
   CATEGORY_COLORS,
   CATEGORY_ICON_KEYS,
