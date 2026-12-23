@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeftRight, BarChart3, Home, MoreHorizontal, Sparkles } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, ChevronLeft, Home, MoreHorizontal, Sparkles } from 'lucide-react';
 import { db, ensureSystemCategories, processDueInvestments, processDueRecurring, requestPersistentStorage, type TransactionRecord } from './db/schema';
 import { HomeTab } from './components/HomeTab';
 import { TransactionsTab } from './components/TransactionsTab';
@@ -13,12 +13,116 @@ import type { AlertActionType } from './utils/alerts';
 
 type TabId = 'home' | 'transactions' | 'nero' | 'insights' | 'more';
 
+interface NavSnapshot {
+  tab: TabId;
+  moreSection: MoreSection;
+  selectedAccountId: number | null;
+  txModalOpen: boolean;
+}
+
+const ROOT_NAV: NavSnapshot = {
+  tab: 'home',
+  moreSection: 'menu',
+  selectedAccountId: null,
+  txModalOpen: false,
+};
+
+function isSameNav(a: NavSnapshot, b: NavSnapshot): boolean {
+  return (
+    a.tab === b.tab &&
+    a.moreSection === b.moreSection &&
+    a.selectedAccountId === b.selectedAccountId &&
+    a.txModalOpen === b.txModalOpen
+  );
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [moreSection, setMoreSection] = useState<MoreSection>('menu');
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
+  const [edgeSwipePx, setEdgeSwipePx] = useState(0);
+
+  const navRef = useRef<NavSnapshot>(ROOT_NAV);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  navRef.current = { tab: activeTab, moreSection, selectedAccountId, txModalOpen };
+
+  const applyNav = useCallback((next: NavSnapshot) => {
+    setActiveTab(next.tab);
+    setMoreSection(next.moreSection);
+    setSelectedAccountId(next.selectedAccountId);
+    setTxModalOpen(next.txModalOpen);
+    if (!next.txModalOpen) setEditingTx(null);
+  }, []);
+
+  const pushNav = useCallback(
+    (patch: Partial<NavSnapshot>) => {
+      const prev = navRef.current;
+      const next: NavSnapshot = { ...prev, ...patch };
+      if (isSameNav(prev, next)) return;
+      applyNav(next);
+      window.history.pushState({ mmNav: next }, '');
+    },
+    [applyNav]
+  );
+
+  const canGoBack =
+    txModalOpen ||
+    selectedAccountId !== null ||
+    (activeTab === 'more' && moreSection !== 'menu') ||
+    activeTab !== 'home';
+
+  const handleBack = useCallback(() => {
+    const cur = navRef.current;
+    if (cur.txModalOpen) {
+      if (window.history.state?.mmNav) {
+        window.history.back();
+      } else {
+        applyNav({ ...cur, txModalOpen: false });
+      }
+      return;
+    }
+    if (cur.selectedAccountId !== null) {
+      if (window.history.state?.mmNav) {
+        window.history.back();
+      } else {
+        applyNav({ ...cur, selectedAccountId: null });
+      }
+      return;
+    }
+    if (cur.tab === 'more' && cur.moreSection !== 'menu') {
+      if (window.history.state?.mmNav) {
+        window.history.back();
+      } else {
+        applyNav({ ...cur, moreSection: 'menu' });
+      }
+      return;
+    }
+    if (cur.tab !== 'home') {
+      if (window.history.state?.mmNav) {
+        window.history.back();
+      } else {
+        applyNav(ROOT_NAV);
+      }
+    }
+  }, [applyNav]);
+
+  useEffect(() => {
+    // Strip ?v=... cache-bust param left by manual Force Reload and seed root history state.
+    if (window.location.search.includes('v=')) {
+      window.history.replaceState({ mmNav: ROOT_NAV }, '', window.location.pathname);
+    } else if (!window.history.state?.mmNav) {
+      window.history.replaceState({ mmNav: ROOT_NAV }, '');
+    }
+
+    const onPopState = (event: PopStateEvent) => {
+      const state = event.state?.mmNav as NavSnapshot | undefined;
+      applyNav(state ?? ROOT_NAV);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [applyNav]);
 
   useEffect(() => {
     void requestPersistentStorage();
@@ -34,17 +138,16 @@ export function App() {
 
   const openAddTx = () => {
     setEditingTx(null);
-    setTxModalOpen(true);
+    pushNav({ txModalOpen: true });
   };
 
   const openEditTx = (tx: TransactionRecord) => {
     setEditingTx(tx);
-    setTxModalOpen(true);
+    pushNav({ txModalOpen: true });
   };
 
   const goToMoreSection = (section: MoreSection) => {
-    setMoreSection(section);
-    setActiveTab('more');
+    pushNav({ tab: 'more', moreSection: section, selectedAccountId: null });
   };
 
   const handleAlertAction = (action: AlertActionType) => {
@@ -55,8 +158,63 @@ export function App() {
     else if (action === 'view_accounts') goToMoreSection('accounts');
   };
 
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!canGoBack || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (t.clientX <= 28) {
+      touchStartRef.current = { x: t.clientX, y: t.clientY };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - start.x;
+    const dy = Math.abs(t.clientY - start.y);
+    if (dy > 55 || dx < -10) {
+      touchStartRef.current = null;
+      setEdgeSwipePx(0);
+      return;
+    }
+    if (dx > 8) {
+      setEdgeSwipePx(Math.min(96, dx));
+    }
+  };
+
+  const handleTouchEnd = () => {
+    const triggered = edgeSwipePx >= 72;
+    touchStartRef.current = null;
+    setEdgeSwipePx(0);
+    if (triggered) {
+      handleBack();
+    }
+  };
+
   return (
-    <div className="min-h-dvh bg-[#FAF8F5] text-[#1C1917] overflow-x-hidden">
+    <div
+      className="min-h-dvh bg-[#FAF8F5] text-[#1C1917] overflow-x-hidden"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={() => {
+        touchStartRef.current = null;
+        setEdgeSwipePx(0);
+      }}
+    >
+      {/* Left-edge swipe-back tactile indicator */}
+      {edgeSwipePx > 12 && (
+        <div
+          className="fixed left-0 top-1/2 -translate-y-1/2 z-[60] pointer-events-none flex items-center justify-center w-9 h-12 rounded-r-full bg-[#1B4332] text-[#FAF8F5] transition-transform"
+          style={{
+            transform: `translate(${Math.min(28, edgeSwipePx * 0.35 - 12)}px, -50%)`,
+            opacity: Math.min(1, edgeSwipePx / 72),
+          }}
+        >
+          <ChevronLeft size={20} strokeWidth={2.5} />
+        </div>
+      )}
+
       <main className="mx-auto max-w-lg px-4 pt-6">
         {activeTab === 'home' && selectedAccountId !== null && accounts.find((a) => a.id === selectedAccountId) ? (
           <AccountDetailView
@@ -64,7 +222,7 @@ export function App() {
             accounts={accounts}
             categories={categories}
             transactions={transactions}
-            onBack={() => setSelectedAccountId(null)}
+            onBack={handleBack}
             onAddTransaction={openAddTx}
           />
         ) : activeTab === 'home' && (
@@ -74,9 +232,9 @@ export function App() {
             transactions={transactions}
             onOpenAddTx={openAddTx}
             onGoToAccounts={() => goToMoreSection('accounts')}
-            onGoToTransactions={() => setActiveTab('transactions')}
+            onGoToTransactions={() => pushNav({ tab: 'transactions', selectedAccountId: null })}
             onGoToBudgets={() => goToMoreSection('budgets')}
-            onSelectAccount={(id) => setSelectedAccountId(id)}
+            onSelectAccount={(id) => pushNav({ tab: 'home', selectedAccountId: id })}
             onNavigateAlertAction={handleAlertAction}
           />
         )}
@@ -98,21 +256,26 @@ export function App() {
             accounts={accounts}
             categories={categories}
             transactions={transactions}
-            onBack={() => setActiveTab('home')}
+            onBack={handleBack}
           />
         )}
 
         {activeTab === 'more' && (
           <MoreTab
-            key={moreSection}
             accounts={accounts}
             categories={categories}
             transactions={transactions}
             budgets={budgets}
             initialSection={moreSection}
+            onSectionChange={(next) => {
+              if (next === 'menu') {
+                handleBack();
+              } else {
+                pushNav({ tab: 'more', moreSection: next, selectedAccountId: null });
+              }
+            }}
             onSelectAccount={(id) => {
-              setSelectedAccountId(id);
-              setActiveTab('home');
+              pushNav({ tab: 'home', selectedAccountId: id });
             }}
           />
         )}
@@ -137,10 +300,13 @@ export function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => {
-                  if (tab.id === 'more') setMoreSection('menu');
-                  setActiveTab(tab.id);
+                  if (tab.id === 'more') {
+                    pushNav({ tab: 'more', moreSection: 'menu', selectedAccountId: null });
+                  } else {
+                    pushNav({ tab: tab.id, selectedAccountId: null });
+                  }
                 }}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition ${
+                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium active:scale-[0.98] transition ${
                   isActive ? 'text-[#1B4332]' : 'text-[#78716C] hover:text-[#1C1917]'
                 }`}
               >
@@ -154,11 +320,17 @@ export function App() {
 
       <TransactionModal
         isOpen={txModalOpen}
-        onClose={() => setTxModalOpen(false)}
+        onClose={handleBack}
         accounts={accounts}
         categories={categories}
         editingTx={editingTx}
-        onGoToAccounts={() => goToMoreSection('accounts')}
+        onGoToAccounts={() => {
+          applyNav({ tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false });
+          window.history.pushState(
+            { mmNav: { tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false } },
+            ''
+          );
+        }}
       />
     </div>
   );

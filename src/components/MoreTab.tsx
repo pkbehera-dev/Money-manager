@@ -11,6 +11,7 @@ import {
   Percent,
   PieChart,
   Plus,
+  RefreshCw,
   Settings,
   Tag,
   Trash2,
@@ -57,6 +58,11 @@ import {
   saveAlertPreferences,
   type AlertPreferences,
 } from '../utils/alerts';
+import {
+  checkForAppUpdate,
+  forceRefreshApp,
+  type UpdateCheckResult,
+} from '../utils/pwaUpdate';
 
 export type MoreSection =
   | 'menu'
@@ -76,6 +82,7 @@ interface MoreTabProps {
   transactions: TransactionRecord[];
   budgets: Budget[];
   initialSection?: MoreSection;
+  onSectionChange?: (section: MoreSection) => void;
   onSelectAccount?: (accountId: number) => void;
 }
 
@@ -99,12 +106,43 @@ export function MoreTab({
   transactions,
   budgets,
   initialSection = 'menu',
+  onSectionChange,
   onSelectAccount,
 }: MoreTabProps) {
-  const [section, setSection] = useState<MoreSection>(initialSection);
+  const [section, setSectionState] = useState<MoreSection>(initialSection);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [refreshingApp, setRefreshingApp] = useState(false);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+
+  useEffect(() => {
+    setSectionState(initialSection);
+  }, [initialSection]);
+
+  const setSection = (next: MoreSection) => {
+    setSectionState(next);
+    onSectionChange?.(next);
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateResult(null);
+    const result = await checkForAppUpdate();
+    setUpdateResult(result);
+    setCheckingUpdate(false);
+  };
+
+  const handleForceRefresh = async () => {
+    setRefreshingApp(true);
+    setUpdateResult(null);
+    const result = await forceRefreshApp();
+    if (result.status !== 'updated') {
+      setUpdateResult(result);
+      setRefreshingApp(false);
+    }
+  };
 
   // Category form state
   const [editingCat, setEditingCat] = useState<Category | null>(null);
@@ -568,6 +606,63 @@ export function MoreTab({
           <span className="px-2.5 py-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC] text-xs font-medium text-[#1B4332]">
             Active
           </span>
+        </div>
+
+        {/* App Update */}
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-[#1C1917]">App Update</p>
+              <p className="text-xs text-[#78716C] tabular-nums">
+                v1.0.0 ({BUILD_COMMIT}) • Last updated: {LAST_UPDATED_LABEL}
+              </p>
+            </div>
+            <span
+              className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                isOnline
+                  ? 'bg-[#ECFDF5] text-[#15803D]'
+                  : 'bg-[#FFF7ED] text-[#C2410C]'
+              }`}
+            >
+              {isOnline ? 'Online' : 'Offline'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={checkingUpdate || refreshingApp}
+              onClick={() => void handleCheckUpdate()}
+              className="min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 disabled:opacity-60 text-[#FAF8F5] text-xs font-semibold active:scale-[0.98] transition"
+            >
+              <RefreshCw size={15} className={checkingUpdate ? 'animate-spin' : ''} />
+              {checkingUpdate ? 'Checking...' : 'Check for Update'}
+            </button>
+            <button
+              type="button"
+              disabled={checkingUpdate || refreshingApp}
+              onClick={() => void handleForceRefresh()}
+              className="min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#F4F0EA] hover:bg-[#E8E3DC]/60 disabled:opacity-60 border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold active:scale-[0.98] transition"
+            >
+              {refreshingApp ? 'Refreshing...' : 'Force Reload App'}
+            </button>
+          </div>
+
+          <p className="text-[11px] text-[#78716C]">
+            Updates refresh app files only — your accounts, transactions, and settings stay safely stored on this device.
+          </p>
+
+          {updateResult && (
+            <p
+              className={`text-xs rounded-lg px-3 py-2 border ${
+                updateResult.status === 'error' || updateResult.status === 'offline'
+                  ? 'text-[#C2410C] bg-[#FFF7ED] border-[#C2410C]/20'
+                  : 'text-[#15803D] bg-[#ECFDF5] border-[#15803D]/20'
+              }`}
+            >
+              {updateResult.message}
+            </p>
+          )}
         </div>
 
         {/* Backup & Restore */}
