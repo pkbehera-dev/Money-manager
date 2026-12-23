@@ -71,8 +71,31 @@ export function TransactionModal({
       setFee(editingTx.fee ?? '');
       setAccountId(editingTx.accountId);
       setToAccountId(editingTx.toAccountId ?? 0);
-      setFromKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
-      setToKey(editingTx.toAccountId ? `acc:${editingTx.toAccountId}` : '');
+      if (editingTx.type === 'Transfer' && !editingTx.toAccountId) {
+        if (editingTx.investmentId) {
+          if (editingTx.externalDir === 'out') {
+            setFromKey(`inv:${editingTx.investmentId}`);
+            setToKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
+          } else {
+            setFromKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
+            setToKey(`inv:${editingTx.investmentId}`);
+          }
+        } else if (editingTx.goalId) {
+          if (editingTx.externalDir === 'out') {
+            setFromKey(`goal:${editingTx.goalId}`);
+            setToKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
+          } else {
+            setFromKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
+            setToKey(`goal:${editingTx.goalId}`);
+          }
+        } else {
+          setFromKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
+          setToKey('');
+        }
+      } else {
+        setFromKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
+        setToKey(editingTx.toAccountId ? `acc:${editingTx.toAccountId}` : '');
+      }
       setCategoryId(editingTx.categoryId);
       setPayee(editingTx.payee ?? '');
       setDate(editingTx.date);
@@ -173,20 +196,36 @@ export function TransactionModal({
     if (type === 'Transfer') {
       if (editingTx && editingTx.type === 'Transfer' && !editingTx.toAccountId) {
         // Editing a single-account external transfer (Investment / Goal / FD)
-        const fId = fromKey.startsWith('acc:') ? Number(fromKey.slice(4)) : editingTx.accountId;
+        const [fk, fid] = fromKey.split(':');
+        const [tk, tid] = toKey.split(':');
+        const accSide = fk === 'acc' ? Number(fid) : tk === 'acc' ? Number(tid) : editingTx.accountId;
+        const extDir: 'in' | 'out' | undefined =
+          tk === 'inv' || tk === 'goal'
+            ? 'in'
+            : fk === 'inv' || fk === 'goal'
+              ? 'out'
+              : editingTx.externalDir;
+        const invId =
+          tk === 'inv' ? Number(tid) : fk === 'inv' ? Number(fid) : editingTx.investmentId;
+        const gId =
+          tk === 'goal' ? Number(tid) : fk === 'goal' ? Number(fid) : editingTx.goalId;
+
         setSaving(true);
         try {
           await updateTransactionAtomic(editingTx.id!, {
             type: 'Transfer',
             amount: amount.trim(),
             fee: fee.trim() ? fee.trim() : undefined,
-            accountId: fId,
+            accountId: accSide,
             toAccountId: undefined,
             categoryId: undefined,
             payee: undefined,
             date,
             time: time || undefined,
             note: note.trim() || editingTx.note,
+            investmentId: invId,
+            goalId: gId,
+            externalDir: extDir,
           });
           onClose();
         } catch (err) {
@@ -264,6 +303,8 @@ export function TransactionModal({
               date,
               time: time || undefined,
               note: note.trim() || `Investment: ${inv.name}`,
+              investmentId: inv.id,
+              externalDir: 'in',
               createdAt: Date.now(),
             });
           });

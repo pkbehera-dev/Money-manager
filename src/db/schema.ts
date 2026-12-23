@@ -49,6 +49,9 @@ export interface TransactionRecord {
   date: string; // YYYY-MM-DD
   time?: string; // HH:mm
   note?: string;
+  investmentId?: number;
+  goalId?: number;
+  externalDir?: 'in' | 'out'; // 'in' = into investment/goal (bank outflow), 'out' = back to bank (bank inflow)
   createdAt: number;
 }
 
@@ -283,17 +286,80 @@ async function applyTransactionEffect(
     await db.accounts.update(srcAccount.id!, { balance: newBal });
   } else if (tx.type === 'Transfer') {
     if (!tx.toAccountId) {
-      // Single-account external transfer (e.g., Goal / Investment / FD principal).
-      // Reverse or apply only the source account side without failing.
+      // Single-account external transfer (Goal / Investment / FD principal).
+      // Reverse or apply both the source account side AND linked investment/goal when present.
       const totalOut = addAmount(amount, fee);
-      const isInflow =
-        Boolean(tx.note) &&
-        /withdrawal|principal|refund|return/i.test(tx.note!);
-      const signedDelta = isInflow
+      const isBackToBank =
+        tx.externalDir === 'out' ||
+        (!tx.externalDir &&
+          Boolean(tx.note) &&
+          /withdrawal|principal|refund|return/i.test(tx.note!));
+      const signedDelta = isBackToBank
         ? toDecimal(amount).toFixed(2)
         : toDecimal(totalOut).negated().toFixed(2);
       const newSrcBal = applyAccountDelta(srcAccount, signedDelta, reverse);
       await db.accounts.update(srcAccount.id!, { balance: newSrcBal });
+
+      // Revert/apply linked Investment if available (explicit ID or legacy note match)
+      let targetInvId = tx.investmentId;
+      if (!targetInvId && tx.note) {
+        const m = tx.note.match(/^(?:Investment|MF Withdrawal|SIP|SIP Auto-Debit|FD Principal):\s*(.+)$/i);
+        if (m) {
+          const matchName = m[1].trim().toLowerCase();
+          const invMatch = await db.investments
+            .filter((i) => i.name.trim().toLowerCase() === matchName)
+            .first();
+          targetInvId = invMatch?.id;
+        }
+      }
+      if (targetInvId) {
+        const inv = await db.investments.get(targetInvId);
+        if (inv) {
+          const invDelta = isBackToBank
+            ? toDecimal(amount).negated()
+            : toDecimal(amount);
+          const finalInvDelta = reverse ? invDelta.negated() : invDelta;
+          const nextCurrent = Decimal.max(0, toDecimal(inv.currentValue).plus(finalInvDelta)).toFixed(2);
+          const updatePatch: Partial<InvestmentRecord> = {
+            currentValue: nextCurrent,
+            updatedAt: Date.now(),
+          };
+          if (!isBackToBank) {
+            updatePatch.investedAmount = Decimal.max(
+              0,
+              toDecimal(inv.investedAmount).plus(finalInvDelta)
+            ).toFixed(2);
+          }
+          await db.investments.update(inv.id!, updatePatch);
+        }
+      }
+
+      // Revert/apply linked Goal if available
+      let targetGoalId = tx.goalId;
+      if (!targetGoalId && tx.note) {
+        const gm = tx.note.match(/^Goal\s+(?:Contribution|Withdrawal):\s*(.+)$/i);
+        if (gm) {
+          const matchName = gm[1].trim().toLowerCase();
+          const goalMatch = await db.goals
+            .filter((g) => g.name.trim().toLowerCase() === matchName)
+            .first();
+          targetGoalId = goalMatch?.id;
+        }
+      }
+      if (targetGoalId) {
+        const goal = await db.goals.get(targetGoalId);
+        if (goal) {
+          const goalDelta = isBackToBank
+            ? toDecimal(amount).negated()
+            : toDecimal(amount);
+          const finalGoalDelta = reverse ? goalDelta.negated() : goalDelta;
+          const nextSaved = Decimal.max(0, toDecimal(goal.savedAmount).plus(finalGoalDelta)).toFixed(2);
+          await db.goals.update(goal.id!, {
+            savedAmount: nextSaved,
+            updatedAt: Date.now(),
+          });
+        }
+      }
       return;
     }
     if (tx.toAccountId === tx.accountId) {
@@ -316,7 +382,10 @@ async function applyTransactionEffect(
 export async function addTransactionAtomic(
   input: Omit<TransactionRecord, 'id' | 'createdAt'>
 ): Promise<number> {
-  return db.transaction('rw', db.accounts, db.categories, db.transactions, async () => {
+  return db.transaction(
+    'rw',
+    [db.accounts, db.categories, db.transactions, db.investments, db.goals],
+    async () => {
     const normalized: Omit<TransactionRecord, 'id' | 'createdAt'> = {
       ...input,
       amount: toDecimal(input.amount).toFixed(2),
@@ -362,7 +431,10 @@ export async function updateTransactionAtomic(
   id: number,
   input: Omit<TransactionRecord, 'id' | 'createdAt'>
 ): Promise<void> {
-  await db.transaction('rw', db.accounts, db.transactions, async () => {
+  await db.transaction(
+    'rw',
+    [db.accounts, db.transactions, db.investments, db.goals],
+    async () => {
     const existing = await db.transactions.get(id);
     if (!existing) {
       throw new Error('Transaction not found.');
@@ -379,7 +451,10 @@ export async function updateTransactionAtomic(
 }
 
 export async function deleteTransactionAtomic(id: number): Promise<void> {
-  await db.transaction('rw', db.accounts, db.transactions, async () => {
+  await db.transaction(
+    'rw',
+    [db.accounts, db.transactions, db.investments, db.goals],
+    async () => {
     const existing = await db.transactions.get(id);
     if (!existing) {
       throw new Error('Transaction not found.');
@@ -413,7 +488,10 @@ export async function createLoanAccountAtomic(
   loanInput: Omit<Account, 'id' | 'createdAt'>,
   netDisbursed: string
 ): Promise<number> {
-  return db.transaction('rw', db.accounts, db.categories, db.transactions, async () => {
+  return db.transaction(
+    'rw',
+    [db.accounts, db.categories, db.transactions, db.investments, db.goals],
+    async () => {
     const loanId = await db.accounts.add({
       ...loanInput,
       createdAt: Date.now(),
@@ -615,6 +693,8 @@ export async function addOrWithdrawGoalMoneyAtomic(params: {
           date,
           time: new Date().toTimeString().slice(0, 5),
           note: note?.trim() || `Goal ${mode === 'add' ? 'Contribution' : 'Withdrawal'}: ${goal.name}`,
+          goalId: goal.id,
+          externalDir: mode === 'add' ? 'in' : 'out',
           createdAt: Date.now(),
         });
       }
@@ -648,6 +728,8 @@ export async function addInvestmentAtomic(
           date: new Date().toISOString().slice(0, 10),
           time: new Date().toTimeString().slice(0, 5),
           note: `Investment: ${input.name}`,
+          investmentId: id,
+          externalDir: 'in',
           createdAt: now,
         });
       }
@@ -694,6 +776,8 @@ export async function withdrawMutualFundAtomic(params: {
           date,
           time: new Date().toTimeString().slice(0, 5),
           note: note?.trim() || `MF Withdrawal: ${inv.name}`,
+          investmentId: inv.id,
+          externalDir: 'out',
           createdAt: Date.now(),
         });
       }

@@ -174,6 +174,8 @@ export function HomeTab({
           date: payDate,
           time: payTime || '09:00',
           note: payingItem.note || `SIP: ${inv.name}`,
+          investmentId: inv.id,
+          externalDir: 'in',
           createdAt: Date.now(),
         });
         await db.investments.update(inv.id!, {

@@ -215,10 +215,12 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     | 'alerts_dues'
     | 'card_30'
     | 'net_worth'
+    | 'accounts_list'
     | 'entity_lookup'
     | 'budgets_goals'
     | 'loans_emi'
-    | 'investments';
+    | 'investments'
+    | 'greeting';
 
   const scores: Record<IntentId, number> = {
     affordability_check: 0,
@@ -229,10 +231,12 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     alerts_dues: 0,
     card_30: 0,
     net_worth: 0,
+    accounts_list: 0,
     entity_lookup: 0,
     budgets_goals: 0,
     loans_emi: 0,
     investments: 0,
+    greeting: 0,
   };
 
   if (/\b(afford|safe to spend|can i buy)\b/.test(q)) scores.affordability_check += 3;
@@ -262,12 +266,24 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     scores.card_30 += 4;
   }
 
-  if (/\b(net worth|total balance|credit card owed)\b/.test(q)) {
-    scores.net_worth += 3;
+  if (/\b(net worth|total balance|overall balance|credit card owed|wealth)\b/.test(q)) {
+    scores.net_worth += 4;
+  }
+
+  if (
+    /\b(account|accounts|bank|banks|balance|balances|wallet|wallets|cash|cards|list accounts|all accounts|my money)\b/.test(q) ||
+    q.includes('how much do i have') ||
+    q.includes('how much money')
+  ) {
+    scores.accounts_list += 3;
+  }
+
+  if (/^(hi|hello|hey|help|yo|namaste)\b/.test(q.trim())) {
+    scores.greeting += 4;
   }
 
   if (slots.matchedAccount || slots.matchedCategory || slots.matchedGoal) {
-    scores.entity_lookup += 2;
+    scores.entity_lookup += 4;
   }
 
   if (/\b(budget|budgets|goal|goals)\b/.test(q)) scores.budgets_goals += 2;
@@ -285,11 +301,11 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
           'Budget & Goals',
         ]
       : [
+          'Account list',
+          'My balance',
           'Am I in a good state?',
           'Highest income',
-          'What did I do today?',
           'Can I afford ₹2,500?',
-          'Compare vs last month',
         ];
     return {
       title: 'Ask NERO AI',
@@ -524,6 +540,62 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     };
   }
 
+  if (bestIntent === 'greeting') {
+    return {
+      title: 'Hi! I’m NERO AI',
+      summary: 'Strictly read-only offline assistant. Ask me anything about your accounts, balances, spending, budgets, loans, or investments.',
+      suggestions: ['Account list', 'Net worth', 'Am I in a good state?', 'Upcoming bills', 'Investments'],
+    };
+  }
+
+  if (bestIntent === 'accounts_list') {
+    if (activeAccounts.length === 0) {
+      return {
+        title: 'No Accounts Yet',
+        summary: 'Add a Bank, Cash, Wallet, or Credit Card account in More → Accounts & Cards.',
+      };
+    }
+
+    const wantBanks = /\b(bank|banks)\b/.test(q);
+    const wantCards = /\b(card|cards|credit)\b/.test(q);
+    const wantCash = /\b(cash|wallet|wallets|others)\b/.test(q);
+
+    const list = wantBanks && !wantCards && !wantCash
+      ? activeAccounts.filter((a) => a.type === 'Bank')
+      : wantCards && !wantBanks && !wantCash
+        ? activeAccounts.filter((a) => a.type === 'Credit Card')
+        : wantCash && !wantBanks && !wantCards
+          ? activeAccounts.filter((a) => a.type === 'Cash' || a.type === 'Others')
+          : activeAccounts.filter((a) => a.type !== 'Loan');
+
+    const totalLiquid = activeAccounts
+      .filter((a) => a.type === 'Bank' || a.type === 'Cash' || a.type === 'Others')
+      .reduce((s, a) => s.plus(toDecimal(a.balance)), new Decimal(0));
+    const totalCardOwed = activeAccounts
+      .filter((a) => a.type === 'Credit Card')
+      .reduce((s, a) => s.plus(toDecimal(a.balance)), new Decimal(0));
+
+    return {
+      title: wantBanks
+        ? `Bank Accounts (${list.length})`
+        : wantCards
+          ? `Credit Cards (${list.length})`
+          : wantCash
+            ? `Cash & Wallets (${list.length})`
+            : `Accounts & Balances (${list.length})`,
+      summary:
+        list.length === 0
+          ? 'No matching active accounts found.'
+          : `Liquid cash: ${formatINR(totalLiquid)}${totalCardOwed.greaterThan(0) ? ` • Card owed: ${formatINR(totalCardOwed)}` : ''}`,
+      metrics: list.map((a) => ({
+        label: `${a.name}${a.last4 ? ` ••${a.last4}` : ''} (${a.type})`,
+        value: formatINR(a.balance),
+        tone: a.type === 'Credit Card' ? 'terracotta' : 'emerald',
+      })),
+      suggestions: ['Net worth', 'Investments', 'Loan status'],
+    };
+  }
+
   if (bestIntent === 'net_worth') {
     const liquid = activeAccounts
       .filter((a) => a.type === 'Bank' || a.type === 'Cash' || a.type === 'Others')
@@ -577,23 +649,37 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     const gain = totalCur.minus(totalInv);
     return {
       title: 'Investments Portfolio',
-      summary: `Tracking ${activeInv.length} active investment${activeInv.length === 1 ? '' : 's'}.`,
+      summary:
+        activeInv.length === 0
+          ? 'No active investments tracked yet.'
+          : `Tracking ${activeInv.length} active investment${activeInv.length === 1 ? '' : 's'}.`,
       metrics: [
         { label: 'Current Value', value: formatINR(totalCur), tone: 'emerald' },
         { label: 'Total Invested', value: formatINR(totalInv) },
         { label: 'Gain/Loss', value: `${gain.isNegative() ? '-' : '+'}${formatINR(gain.abs())}`, tone: gain.isNegative() ? 'terracotta' : 'emerald' },
+        ...activeInv.slice(0, 5).map((i) => ({
+          label: `${i.name} (${i.type})`,
+          value: formatINR(i.currentValue),
+          tone: 'default' as const,
+        })),
       ],
     };
   }
 
   if (bestIntent === 'budgets_goals') {
-    const totalSaved = goals.reduce((s, g) => s.plus(toDecimal(g.savedAmount)), new Decimal(0));
-    const totalTarget = goals.reduce((s, g) => s.plus(toDecimal(g.targetAmount)), new Decimal(0));
+    const activeGoals = goals.filter((g) => g.status !== 'completed');
+    const totalSaved = activeGoals.reduce((s, g) => s.plus(toDecimal(g.savedAmount)), new Decimal(0));
+    const totalTarget = activeGoals.reduce((s, g) => s.plus(toDecimal(g.targetAmount)), new Decimal(0));
     return {
       title: 'Budgets & Goals',
-      summary: `Tracking ${budgets.length} monthly budgets and ${goals.length} savings goals.`,
+      summary: `Tracking ${budgets.length} monthly budgets and ${activeGoals.length} active savings goals.`,
       metrics: [
         { label: 'Goals Saved', value: `${formatINR(totalSaved)} / ${formatINR(totalTarget)}`, tone: 'emerald' },
+        ...activeGoals.slice(0, 5).map((g) => ({
+          label: `${g.icon ? `${g.icon} ` : ''}${g.name}`,
+          value: `${formatINR(g.savedAmount)} / ${formatINR(g.targetAmount)}`,
+          tone: 'default' as const,
+        })),
       ],
     };
   }

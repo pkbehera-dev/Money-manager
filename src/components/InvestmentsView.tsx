@@ -59,6 +59,7 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
   const [editingInv, setEditingInv] = useState<InvestmentRecord | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<InvestmentRecord | null>(null);
   const [showClosed, setShowClosed] = useState(false);
+  const [previewInvId, setPreviewInvId] = useState<number | null>(null);
 
   // Withdraw MF / Close FD sheets
   const [withdrawMf, setWithdrawMf] = useState<InvestmentRecord | null>(null);
@@ -98,7 +99,9 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
   const [monthlyEmployer, setMonthlyEmployer] = useState('');
 
   const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+  const allTransactions = useLiveQuery(() => db.transactions.toArray(), [], []);
   const bankAccounts = accounts.filter((a) => a.type === 'Bank' || a.type === 'Others' || a.type === 'Cash');
+  const previewInv = previewInvId !== null ? investments.find((i) => i.id === previewInvId) ?? null : null;
 
   const totalInvested = investments.reduce(
     (s, i) => s.plus(toDecimal(i.investedAmount)),
@@ -233,30 +236,230 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
 
   return (
     <div className="space-y-4 pb-24">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="p-1.5 -ml-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
-            aria-label="Back"
-          >
-            <ArrowLeft size={20} />
-          </button>
-          <h1 className="text-lg font-bold text-[#1C1917]">Investments</h1>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            resetForm();
-            setShowForm(true);
-          }}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold transition"
-        >
-          <Plus size={15} />
-          Add
-        </button>
-      </div>
+      {previewInv ? (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setPreviewInvId(null)}
+                className="p-1.5 -ml-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+                aria-label="Back to investments"
+              >
+                <ArrowLeft size={20} />
+              </button>
+              <h1 className="text-lg font-bold text-[#1C1917] truncate">{previewInv.name}</h1>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => startEdit(previewInv)}
+                className="p-2 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+                aria-label="Edit investment"
+              >
+                <Edit2 size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(previewInv)}
+                className="p-2 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
+                aria-label="Delete investment"
+              >
+                <Trash2 size={16} />
+              </button>
+            </div>
+          </div>
+
+          {(() => {
+            const invDec = toDecimal(previewInv.investedAmount);
+            const curDec = toDecimal(previewInv.currentValue);
+            const gain = curDec.minus(invDec);
+            const gainPct = invDec.greaterThan(0)
+              ? gain.div(invDec).times(100).toDecimalPlaces(2).toNumber()
+              : 0;
+            const accMap = new Map(accounts.map((a) => [a.id, a]));
+            const relatedTx = [...allTransactions]
+              .filter((t) => {
+                if (t.investmentId && t.investmentId === previewInv.id) return true;
+                if (t.note && t.note.toLowerCase().includes(previewInv.name.trim().toLowerCase())) {
+                  return true;
+                }
+                return false;
+              })
+              .sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.createdAt - a.createdAt));
+
+            return (
+              <>
+                <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-medium text-[#78716C]">
+                      {previewInv.type}
+                      {previewInv.type === 'Mutual Fund' && previewInv.mfMode
+                        ? ` • ${previewInv.mfMode}`
+                        : ''}
+                    </span>
+                    {previewInv.status === 'closed' && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#F4F0EA] text-[10px] font-semibold text-[#78716C]">
+                        Closed
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-3xl font-bold text-[#1C1917] tabular-nums">
+                    {formatINR(curDec)}
+                  </p>
+                  <div className="pt-3 border-t border-[#E8E3DC] grid grid-cols-2 gap-3 text-xs tabular-nums">
+                    <div>
+                      <p className="text-[#78716C]">Invested</p>
+                      <p className="font-semibold text-[#1C1917]">{formatINR(invDec)}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-[#78716C]">
+                        {previewInv.type === 'FD' ? 'Est. Maturity' : 'Gain / Loss'}
+                      </p>
+                      {previewInv.type === 'FD' ? (
+                        <p className="font-semibold text-[#15803D]">
+                          {previewInv.maturityValue ? formatINR(previewInv.maturityValue) : '—'}
+                        </p>
+                      ) : (
+                        <p
+                          className={`font-semibold ${
+                            gain.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
+                          }`}
+                        >
+                          {gain.isNegative() ? '-' : '+'}
+                          {formatINR(gain.abs())} ({gainPct}%)
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {previewInv.type === 'FD' && (
+                    <p className="text-[11px] text-[#78716C] tabular-nums">
+                      {previewInv.interestRate}% p.a. • {previewInv.compounding} • Matures{' '}
+                      {previewInv.maturityDate || '—'}
+                    </p>
+                  )}
+                  {previewInv.type === 'EPF' && (
+                    <p className="text-[11px] text-[#78716C] tabular-nums">
+                      {previewInv.interestRate}% p.a. • Emp: {formatINR(previewInv.monthlyEmployee ?? '0')} + Er:{' '}
+                      {formatINR(previewInv.monthlyEmployer ?? '0')}/mo
+                    </p>
+                  )}
+                  {previewInv.type === 'Mutual Fund' && previewInv.monthlySipAmount && toDecimal(previewInv.monthlySipAmount).greaterThan(0) && (
+                    <p className="text-[11px] text-[#78716C] tabular-nums">
+                      Monthly SIP: {formatINR(previewInv.monthlySipAmount)}
+                      {previewInv.sipDay ? ` on ${previewInv.sipDay}th` : ''}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => startEdit(previewInv)}
+                    className="min-h-[44px] py-2.5 px-4 rounded-xl bg-[#FFFFFF] border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold"
+                  >
+                    Edit / Update
+                  </button>
+                  {previewInv.type === 'Mutual Fund' && previewInv.status !== 'closed' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWithdrawMf(previewInv);
+                        setActionAmount('');
+                        setActionAccountId(bankAccounts[0]?.id ?? 0);
+                        setActionDate(new Date().toISOString().slice(0, 10));
+                        setActionNote('');
+                      }}
+                      className="min-h-[44px] py-2.5 px-4 rounded-xl bg-[#1B4332] text-[#FAF8F5] text-xs font-semibold"
+                    >
+                      Withdraw
+                    </button>
+                  )}
+                  {previewInv.type === 'FD' && previewInv.status !== 'closed' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCloseFd(previewInv);
+                        setActionAmount(previewInv.maturityValue ?? previewInv.currentValue);
+                        setActionAccountId(previewInv.sourceAccountId ?? bankAccounts[0]?.id ?? 0);
+                        setActionDate(new Date().toISOString().slice(0, 10));
+                        setActionNote('');
+                      }}
+                      className="min-h-[44px] py-2.5 px-4 rounded-xl bg-[#1B4332] text-[#FAF8F5] text-xs font-semibold"
+                    >
+                      Close / Mature FD
+                    </button>
+                  )}
+                </div>
+
+                <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4">
+                  <h2 className="text-sm font-semibold text-[#1C1917] mb-3">
+                    Related Transactions ({relatedTx.length})
+                  </h2>
+                  {relatedTx.length === 0 ? (
+                    <p className="text-xs text-[#78716C] text-center py-6">
+                      No transactions recorded for this investment yet.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#E8E3DC]">
+                      {relatedTx.map((tx) => {
+                        const acc = accMap.get(tx.accountId);
+                        const isOut = tx.externalDir === 'out' || /withdrawal|principal/i.test(tx.note ?? '');
+                        return (
+                          <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-[#1C1917] truncate">
+                                {tx.note || (isOut ? 'Withdrawal' : 'Contribution')}
+                              </p>
+                              <p className="text-xs text-[#78716C] truncate">
+                                {tx.date}
+                                {acc ? ` • ${acc.name}` : ''}
+                              </p>
+                            </div>
+                            <p
+                              className={`text-sm font-semibold shrink-0 tabular-nums ${
+                                isOut ? 'text-[#C2410C]' : 'text-[#15803D]'
+                              }`}
+                            >
+                              {isOut ? '-' : '+'}
+                              {formatINR(tx.amount)}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            );
+          })()}
+        </>
+      ) : (
+        <>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onBack}
+                className="p-1.5 -ml-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+                aria-label="Back"
+              >
+                <ArrowLeft size={20} />
+              </button>
+              <h1 className="text-lg font-bold text-[#1C1917]">Investments</h1>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                resetForm();
+                setShowForm(true);
+              }}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold transition"
+            >
+              <Plus size={15} />
+              Add
+            </button>
+          </div>
 
       {/* Portfolio Summary Card */}
       <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
@@ -320,7 +523,11 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
               : 0;
 
             return (
-              <div key={inv.id} className="p-3.5 flex items-center justify-between gap-3">
+              <div
+                key={inv.id}
+                onClick={() => inv.id && setPreviewInvId(inv.id)}
+                className="p-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-[#FAF8F5] transition"
+              >
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[#1C1917] truncate">{inv.name}</p>
                   {inv.type === 'Mutual Fund' && (
@@ -361,7 +568,8 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                   {inv.type === 'Mutual Fund' && (
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setWithdrawMf(inv);
                         setActionAmount('');
                         setActionAccountId(bankAccounts[0]?.id ?? 0);
@@ -376,7 +584,8 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                   {inv.type === 'FD' && (
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         setCloseFd(inv);
                         setActionAmount(inv.maturityValue ?? inv.currentValue);
                         setActionAccountId(inv.sourceAccountId ?? bankAccounts[0]?.id ?? 0);
@@ -390,7 +599,10 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                   )}
                   <button
                     type="button"
-                    onClick={() => startEdit(inv)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startEdit(inv);
+                    }}
                     className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
                     aria-label="Edit investment"
                   >
@@ -398,7 +610,10 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmDelete(inv)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmDelete(inv);
+                    }}
                     className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
                     aria-label="Delete investment"
                   >
@@ -409,6 +624,8 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       <FormSheet
