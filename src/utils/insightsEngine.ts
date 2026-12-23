@@ -8,7 +8,7 @@ import type {
 } from '../db/schema';
 import { formatINR, toDecimal } from './currency';
 
-export type TimeframeKey = '1M' | '3M' | '6M' | '1Y';
+export type TimeframeKey = '1M' | 'LM' | '3M' | '6M' | 'ALL';
 
 export interface HealthPillar {
   id: string;
@@ -49,6 +49,9 @@ export interface InsightsReport {
   categoryBreakdown: CategorySpendItem[];
   totalPeriodExpense: Decimal;
   totalPeriodIncome: Decimal;
+  savingsRatePct: number;
+  netCashflow: Decimal;
+  netCashflowDeltaPct: number | null;
   mix: {
     liquid: Decimal;
     investments: Decimal;
@@ -72,15 +75,25 @@ export function computeInsightsReport(params: {
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const daysRemaining = Math.max(0, daysInMonth - daysElapsed);
 
-  const monthsCount = timeframe === '1M' ? 1 : timeframe === '3M' ? 3 : timeframe === '6M' ? 6 : 12;
-
   const periodMonthKeys: string[] = [];
   const priorMonthKeys: string[] = [];
-  for (let i = monthsCount - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    periodMonthKeys.push(d.toISOString().slice(0, 7));
-    const pd = new Date(now.getFullYear(), now.getMonth() - i - monthsCount, 1);
-    priorMonthKeys.push(pd.toISOString().slice(0, 7));
+  if (timeframe === 'LM') {
+    const lm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const pm = new Date(now.getFullYear(), now.getMonth() - 2, 1);
+    periodMonthKeys.push(lm.toISOString().slice(0, 7));
+    priorMonthKeys.push(pm.toISOString().slice(0, 7));
+  } else if (timeframe === 'ALL') {
+    const monthsSet = new Set(transactions.map((t) => t.date.slice(0, 7)));
+    if (monthsSet.size === 0) monthsSet.add(currentMonthKey);
+    periodMonthKeys.push(...Array.from(monthsSet).sort());
+  } else {
+    const monthsCount = timeframe === '1M' ? 1 : timeframe === '3M' ? 3 : 6;
+    for (let i = monthsCount - 1; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      periodMonthKeys.push(d.toISOString().slice(0, 7));
+      const pd = new Date(now.getFullYear(), now.getMonth() - i - monthsCount, 1);
+      priorMonthKeys.push(pd.toISOString().slice(0, 7));
+    }
   }
 
   const periodSet = new Set(periodMonthKeys);
@@ -165,9 +178,10 @@ export function computeInsightsReport(params: {
   const liquid = accounts
     .filter((a) => (a.type === 'Bank' || a.type === 'Cash' || a.type === 'Others') && !a.archived)
     .reduce((s, a) => s.plus(toDecimal(a.balance)), new Decimal(0));
+  const periodCount = Math.max(1, periodMonthKeys.length);
   const avgMonthlyExp =
-    monthsCount > 0 && totalPeriodExpense.greaterThan(0)
-      ? totalPeriodExpense.div(monthsCount)
+    totalPeriodExpense.greaterThan(0)
+      ? totalPeriodExpense.div(periodCount)
       : curMonthExpense;
   const runwayMonths = avgMonthlyExp.greaterThan(0)
     ? liquid.div(avgMonthlyExp).toNumber()
@@ -397,6 +411,20 @@ export function computeInsightsReport(params: {
     categoryBreakdown,
     totalPeriodExpense,
     totalPeriodIncome,
+    savingsRatePct,
+    netCashflow: totalPeriodIncome.minus(totalPeriodExpense),
+    netCashflowDeltaPct: (() => {
+      const priorInc = priorTx
+        .filter((t) => t.type === 'Income')
+        .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+      const priorExp = priorTx
+        .filter((t) => t.type === 'Expense')
+        .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+      const priorNet = priorInc.minus(priorExp);
+      const curNet = totalPeriodIncome.minus(totalPeriodExpense);
+      if (priorNet.isZero()) return null;
+      return curNet.minus(priorNet).div(priorNet.abs()).times(100).toNumber();
+    })(),
     mix: {
       liquid,
       investments: invTotal,

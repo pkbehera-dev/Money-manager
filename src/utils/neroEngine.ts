@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { db, type Account, type Category, type GoalRecord, type TransactionType } from '../db/schema';
+import { db, type Account, type Category, type GoalRecord, type InvestmentRecord, type TransactionType } from '../db/schema';
 import { scanAllAlerts } from './alerts';
 import { formatINR, toDecimal } from './currency';
 import { computeInsightsReport } from './insightsEngine';
@@ -724,5 +724,157 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     title: 'Ask NERO AI',
     summary: 'Try asking about your balances, spending, budgets, loans, or investments.',
     suggestions: ['Am I in a good state?', 'Highest income', 'What did I do today?'],
+  };
+}
+
+export interface ParsedQuickTx {
+  type: 'Income' | 'Expense' | 'Transfer';
+  amount: string;
+  accountId: number;
+  toAccountId?: number;
+  investmentId?: number;
+  goalId?: number;
+  externalDir?: 'in' | 'out';
+  categoryId?: number;
+  note: string;
+  summary: string;
+}
+
+export function parseQuickTransaction(
+  raw: string,
+  accounts: Account[],
+  categories: Category[],
+  investments: InvestmentRecord[],
+  goals: GoalRecord[]
+): ParsedQuickTx | null {
+  const input = raw.trim();
+  if (!input) return null;
+
+  const activeAccounts = accounts.filter((a) => !a.archived);
+  if (activeAccounts.length === 0) return null;
+
+  const amtMatch = input.match(/[+-]?\s*₹?\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+  if (!amtMatch) return null;
+  const amount = amtMatch[1].replace(/,/g, '');
+  const amtDec = toDecimal(amount);
+  if (!amtDec.isFinite() || amtDec.lessThanOrEqualTo(0)) return null;
+
+  const lower = input.toLowerCase();
+  const hasPlusPrefix = /^\s*\+/.test(input);
+
+  // Detect transfer phrasing: "2000 hdfc to axis", "transfer 500 sbi -> nifty"
+  const isTransfer =
+    /\b(transfer|move|send|repay)\b/.test(lower) ||
+    /\bto\b/.test(lower) ||
+    input.includes('->') ||
+    input.includes('→');
+
+  const isIncome =
+    !isTransfer &&
+    (hasPlusPrefix ||
+      /\b(salary|income|earned|received|credit|credited|bonus|freelance|refund|cashback|dividend|interest)\b/.test(
+        lower
+      ));
+
+  const findAccountByText = (text: string) => {
+    const t = text.toLowerCase();
+    return activeAccounts.find((a) => {
+      const name = a.name.toLowerCase();
+      const firstWord = name.split(/\s+/)[0];
+      return t.includes(name) || (firstWord.length >= 3 && t.includes(firstWord));
+    });
+  };
+
+  if (isTransfer) {
+    const parts = input.split(/\bto\b|->|→/i);
+    const leftText = parts[0] ?? input;
+    const rightText = parts[1] ?? '';
+
+    const srcAcc =
+      findAccountByText(leftText) ??
+      activeAccounts.find((a) => a.type === 'Bank') ??
+      activeAccounts[0];
+
+    const destAcc = rightText ? findAccountByText(rightText) : undefined;
+    const activeInv = investments.filter((i) => i.status !== 'closed');
+    const activeGoals = goals.filter((g) => g.status !== 'completed');
+
+    const destInv = rightText
+      ? activeInv.find((i) => {
+          const n = i.name.toLowerCase();
+          const fw = n.split(/\s+/)[0];
+          return rightText.toLowerCase().includes(n) || (fw.length >= 3 && rightText.toLowerCase().includes(fw));
+        })
+      : undefined;
+    const destGoal = rightText
+      ? activeGoals.find((g) => {
+          const n = g.name.toLowerCase();
+          const fw = n.split(/\s+/)[0];
+          return rightText.toLowerCase().includes(n) || (fw.length >= 3 && rightText.toLowerCase().includes(fw));
+        })
+      : undefined;
+
+    if (destInv?.id && srcAcc?.id) {
+      return {
+        type: 'Transfer',
+        amount: amtDec.toFixed(2),
+        accountId: srcAcc.id,
+        investmentId: destInv.id,
+        externalDir: 'in',
+        note: `Investment: ${destInv.name}`,
+        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${destInv.name}`,
+      };
+    }
+    if (destGoal?.id && srcAcc?.id) {
+      return {
+        type: 'Transfer',
+        amount: amtDec.toFixed(2),
+        accountId: srcAcc.id,
+        goalId: destGoal.id,
+        externalDir: 'in',
+        note: `Goal Contribution: ${destGoal.name}`,
+        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${destGoal.name}`,
+      };
+    }
+    const targetAcc =
+      destAcc && destAcc.id !== srcAcc?.id
+        ? destAcc
+        : activeAccounts.find((a) => a.id !== srcAcc?.id);
+
+    if (srcAcc?.id && targetAcc?.id) {
+      return {
+        type: 'Transfer',
+        amount: amtDec.toFixed(2),
+        accountId: srcAcc.id,
+        toAccountId: targetAcc.id,
+        note: input.replace(amtMatch[0], '').trim(),
+        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${targetAcc.name}`,
+      };
+    }
+  }
+
+  const txType: 'Income' | 'Expense' = isIncome ? 'Income' : 'Expense';
+  const matchedAcc =
+    findAccountByText(lower) ??
+    activeAccounts.find((a) => a.type === 'Bank') ??
+    activeAccounts[0];
+
+  const matchedCat = categories.find((c) => {
+    if (c.type !== txType) return false;
+    const n = c.name.toLowerCase();
+    if (n === 'goals' || n === 'investments') return false;
+    const fw = n.split(/\s+/)[0];
+    return lower.includes(n) || (fw.length >= 3 && lower.includes(fw));
+  });
+
+  const cleanNote = input.replace(amtMatch[0], '').replace(/\s+/g, ' ').trim();
+
+  return {
+    type: txType,
+    amount: amtDec.toFixed(2),
+    accountId: matchedAcc.id!,
+    categoryId: matchedCat?.id,
+    note: cleanNote,
+    summary: `${txType} ${formatINR(amtDec)}${matchedCat ? ` • ${matchedCat.name}` : ''} • ${matchedAcc.name}`,
   };
 }

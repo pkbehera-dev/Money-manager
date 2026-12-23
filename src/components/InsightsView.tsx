@@ -68,20 +68,21 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
       {/* Header & Timeframe Switcher */}
       <div className="space-y-3">
         <h1 className="text-xl font-bold text-[#1C1917]">Insights</h1>
-        <div className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC]">
+        <div className="flex items-center gap-1 p-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC] overflow-x-auto no-scrollbar">
           {(
             [
               { id: '1M', label: 'This Month' },
+              { id: 'LM', label: 'Last Month' },
               { id: '3M', label: '3M' },
               { id: '6M', label: '6M' },
-              { id: '1Y', label: '1Y' },
+              { id: 'ALL', label: 'All Time' },
             ] as const
           ).map((tf) => (
             <button
               key={tf.id}
               type="button"
               onClick={() => setTimeframe(tf.id)}
-              className={`py-1.5 rounded-full text-xs font-semibold transition active:scale-[0.98] ${
+              className={`shrink-0 flex-1 px-2.5 py-1.5 rounded-full text-[11px] font-semibold whitespace-nowrap transition active:scale-[0.98] ${
                 timeframe === tf.id
                   ? 'bg-[#FFFFFF] text-[#1C1917] border border-[#E8E3DC]'
                   : 'text-[#78716C] hover:text-[#1C1917]'
@@ -90,6 +91,50 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
               {tf.label}
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Hero Metric Card: Savings Rate & Net Cash Flow */}
+      <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-4">
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
+            Net Cash Flow
+          </p>
+          <p
+            className={`mt-0.5 text-2xl font-bold tabular-nums ${
+              report.netCashflow.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
+            }`}
+          >
+            {report.netCashflow.isNegative() ? '-' : '+'}
+            {formatINR(report.netCashflow.abs())}
+          </p>
+          {report.netCashflowDeltaPct !== null && (
+            <p
+              className={`text-[11px] font-medium mt-0.5 tabular-nums ${
+                report.netCashflowDeltaPct >= 0 ? 'text-[#15803D]' : 'text-[#C2410C]'
+              }`}
+            >
+              {report.netCashflowDeltaPct >= 0 ? '↑' : '↓'}{' '}
+              {Math.abs(report.netCashflowDeltaPct).toFixed(0)}% vs. last period
+            </p>
+          )}
+        </div>
+        <div className="text-right shrink-0">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
+            Savings Rate
+          </p>
+          <p
+            className={`mt-0.5 text-2xl font-bold tabular-nums ${
+              report.savingsRatePct >= 20
+                ? 'text-[#1B4332]'
+                : report.savingsRatePct >= 0
+                  ? 'text-[#B45309]'
+                  : 'text-[#C2410C]'
+            }`}
+          >
+            {report.savingsRatePct.toFixed(0)}%
+          </p>
+          <p className="text-[10px] text-[#78716C]">Target ≥ 20%</p>
         </div>
       </div>
 

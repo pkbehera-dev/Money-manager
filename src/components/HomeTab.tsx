@@ -10,6 +10,8 @@ import {
   Eye,
   EyeOff,
   Plus,
+  Send,
+  Sparkles,
   Wallet,
   X,
 } from 'lucide-react';
@@ -26,6 +28,7 @@ import {
 import { addAmount, formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
 import { getTransferEndpoints } from '../utils/txDisplay';
+import { parseQuickTransaction } from '../utils/neroEngine';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import {
@@ -103,7 +106,25 @@ export function HomeTab({
       return false;
     }
   });
+  const [heroMode, setHeroMode] = useState<'available' | 'networth'>(() => {
+    try {
+      return localStorage.getItem('mm_hero_mode') === 'networth' ? 'networth' : 'available';
+    } catch {
+      return 'available';
+    }
+  });
+  const [quickInput, setQuickInput] = useState('');
+  const [quickFeedback, setQuickFeedback] = useState<{ text: string; ok: boolean } | null>(null);
   const budgets = useLiveQuery(() => db.budgets.toArray(), [], []);
+
+  const toggleHeroMode = (mode: 'available' | 'networth') => {
+    setHeroMode(mode);
+    try {
+      localStorage.setItem('mm_hero_mode', mode);
+    } catch {
+      // ignore
+    }
+  };
 
   const togglePrivacy = () => {
     setPrivacyMasked((prev) => {
@@ -331,12 +352,33 @@ export function HomeTab({
         </button>
       </div>
 
-      {/* Net Worth Card */}
+      {/* Hero Balance Card: Available vs Net Worth toggle */}
       <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-5">
-        <div className="flex items-center justify-between">
-          <p className="text-xs font-medium uppercase tracking-wider text-[#78716C]">
-            Total Net Worth
-          </p>
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center p-0.5 rounded-full bg-[#F4F0EA] border border-[#E8E3DC]">
+            <button
+              type="button"
+              onClick={() => toggleHeroMode('available')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
+                heroMode === 'available'
+                  ? 'bg-[#FFFFFF] text-[#1C1917]'
+                  : 'text-[#78716C]'
+              }`}
+            >
+              Available
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleHeroMode('networth')}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${
+                heroMode === 'networth'
+                  ? 'bg-[#FFFFFF] text-[#1C1917]'
+                  : 'text-[#78716C]'
+              }`}
+            >
+              Net Worth
+            </button>
+          </div>
           <button
             type="button"
             onClick={togglePrivacy}
@@ -346,8 +388,13 @@ export function HomeTab({
             {privacyMasked ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
         </div>
-        <p className="mt-1.5 text-3xl font-bold tracking-tight text-[#1C1917] tabular-nums">
-          {maskINR(netWorth)}
+        <p className="mt-2 text-3xl font-bold tracking-tight text-[#1C1917] tabular-nums">
+          {maskINR(heroMode === 'available' ? liquidBalance : netWorth)}
+        </p>
+        <p className="text-[11px] text-[#78716C] mt-0.5">
+          {heroMode === 'available'
+            ? 'Cash, wallets & bank accounts'
+            : 'Includes investments minus loans & cards'}
         </p>
         <div className="mt-3 pt-3 border-t border-[#E8E3DC] grid grid-cols-3 gap-2 text-[11px] tabular-nums">
           <div>
@@ -374,6 +421,88 @@ export function HomeTab({
           </div>
         </div>
       </div>
+
+      {/* NERO AI Quick-Add Bar */}
+      {(() => {
+        const parsed = quickInput.trim()
+          ? parseQuickTransaction(quickInput, accounts, categories, investments, goals)
+          : null;
+        return (
+          <div className="space-y-1.5">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!parsed) {
+                  setQuickFeedback({
+                    text: 'Try e.g. "180 lunch hdfc", "+5000 salary sbi", or "2000 hdfc to axis"',
+                    ok: false,
+                  });
+                  return;
+                }
+                try {
+                  await addTransactionAtomic({
+                    type: parsed.type,
+                    amount: parsed.amount,
+                    accountId: parsed.accountId,
+                    toAccountId: parsed.toAccountId,
+                    investmentId: parsed.investmentId,
+                    goalId: parsed.goalId,
+                    externalDir: parsed.externalDir,
+                    categoryId: parsed.categoryId,
+                    date: todayStr,
+                    time: new Date().toTimeString().slice(0, 5),
+                    note: parsed.note || undefined,
+                  });
+                  setQuickInput('');
+                  setQuickFeedback({ text: `Logged: ${parsed.summary}`, ok: true });
+                  window.setTimeout(() => setQuickFeedback(null), 3500);
+                } catch (err) {
+                  setQuickFeedback({
+                    text: err instanceof Error ? err.message : 'Could not log transaction.',
+                    ok: false,
+                  });
+                }
+              }}
+              className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] px-3 py-1.5 flex items-center gap-2 focus-within:border-[#1B4332]"
+            >
+              <Sparkles size={16} className="text-[#1B4332] shrink-0" />
+              <input
+                type="text"
+                placeholder='Quick add: "180 lunch upi" or "500 hdfc to axis"'
+                value={quickInput}
+                onChange={(e) => {
+                  setQuickInput(e.target.value);
+                  if (quickFeedback) setQuickFeedback(null);
+                }}
+                className="flex-1 min-w-0 bg-transparent text-sm text-[#1C1917] placeholder:text-[#78716C] py-1.5 focus:outline-none"
+              />
+              <button
+                type="submit"
+                aria-label="Quick log transaction"
+                className="min-w-[36px] min-h-[36px] rounded-xl bg-[#1B4332] text-[#FAF8F5] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+              >
+                <Send size={15} />
+              </button>
+            </form>
+            {parsed && (
+              <p className="px-2 text-[11px] font-medium text-[#1B4332] truncate tabular-nums">
+                Ready: {parsed.summary}
+              </p>
+            )}
+            {quickFeedback && (
+              <p
+                className={`px-3 py-1.5 rounded-lg text-[11px] font-medium border ${
+                  quickFeedback.ok
+                    ? 'bg-[#ECFDF5] border-[#15803D]/20 text-[#15803D]'
+                    : 'bg-[#FFF7ED] border-[#C2410C]/20 text-[#C2410C]'
+                }`}
+              >
+                {quickFeedback.text}
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Monthly Income vs Expense Summary */}
       <div className="grid grid-cols-2 gap-3">
