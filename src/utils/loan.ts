@@ -3,8 +3,6 @@ import { toDecimal } from './currency';
 
 export interface LoanCalculationInput {
   principal: string;
-  fee: string;
-  feeMode: 'deducted' | 'separate';
   annualRate: string;
   tenureMonths: number;
 }
@@ -18,14 +16,10 @@ export interface LoanCalculationResult {
 
 export function calculateLoanSummary(input: LoanCalculationInput): LoanCalculationResult {
   const P = toDecimal(input.principal);
-  const fee = toDecimal(input.fee);
   const n = Math.max(1, Math.floor(input.tenureMonths || 1));
   const annual = toDecimal(input.annualRate);
 
-  const netReceived =
-    input.feeMode === 'deducted'
-      ? Decimal.max(0, P.minus(fee))
-      : P;
+  const netReceived = P;
 
   if (P.lessThanOrEqualTo(0)) {
     return {

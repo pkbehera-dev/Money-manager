@@ -551,74 +551,18 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="text-right tabular-nums">
-                    <p className="text-sm font-bold text-[#1C1917]">{formatINR(curDec)}</p>
-                    {inv.type === 'Mutual Fund' && (
-                      <p
-                        className={`text-[11px] font-semibold ${
-                          gain.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
-                        }`}
-                      >
-                        {gain.isNegative() ? '-' : '+'}
-                        {formatINR(gain.abs())} ({gainPct}%)
-                      </p>
-                    )}
-                  </div>
+                <div className="text-right shrink-0 tabular-nums">
+                  <p className="text-sm font-bold text-[#1C1917]">{formatINR(curDec)}</p>
                   {inv.type === 'Mutual Fund' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setWithdrawMf(inv);
-                        setActionAmount('');
-                        setActionAccountId(bankAccounts[0]?.id ?? 0);
-                        setActionDate(new Date().toISOString().slice(0, 10));
-                        setActionNote('');
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-[#F4F0EA] border border-[#E8E3DC] text-[11px] font-semibold text-[#1B4332]"
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        gain.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
+                      }`}
                     >
-                      Withdraw
-                    </button>
+                      {gain.isNegative() ? '-' : '+'}
+                      {formatINR(gain.abs())} ({gainPct}%)
+                    </p>
                   )}
-                  {inv.type === 'FD' && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setCloseFd(inv);
-                        setActionAmount(inv.maturityValue ?? inv.currentValue);
-                        setActionAccountId(inv.sourceAccountId ?? bankAccounts[0]?.id ?? 0);
-                        setActionDate(new Date().toISOString().slice(0, 10));
-                        setActionNote('');
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-[#1B4332] text-[#FAF8F5] text-[11px] font-semibold"
-                    >
-                      Close FD
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      startEdit(inv);
-                    }}
-                    className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
-                    aria-label="Edit investment"
-                  >
-                    <Edit2 size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setConfirmDelete(inv);
-                    }}
-                    className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
-                    aria-label="Delete investment"
-                  >
-                    <Trash2 size={15} />
-                  </button>
                 </div>
               </div>
             );

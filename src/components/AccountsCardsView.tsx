@@ -54,8 +54,6 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
   const [statementDay, setStatementDay] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [principal, setPrincipal] = useState('');
-  const [processingFee, setProcessingFee] = useState('');
-  const [feeMode, setFeeMode] = useState<'deducted' | 'separate'>('deducted');
   const [disbursementAccountId, setDisbursementAccountId] = useState<number>(0);
   const [interestRate, setInterestRate] = useState('');
   const [tenureValue, setTenureValue] = useState('');
@@ -81,8 +79,6 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
     setStatementDay('');
     setDueDate('');
     setPrincipal('');
-    setProcessingFee('');
-    setFeeMode('deducted');
     setDisbursementAccountId(0);
     setInterestRate('');
     setTenureValue('');
@@ -98,8 +94,6 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
 
   const loanPreview = calculateLoanSummary({
     principal,
-    fee: processingFee,
-    feeMode,
     annualRate: interestRate,
     tenureMonths,
   });
@@ -115,8 +109,6 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
         iconUrl: iconUrl || undefined,
         balance: editingAcc ? toDecimal(balance || principal || '0').toFixed(2) : toDecimal(principal || '0').toFixed(2),
         principal: toDecimal(principal || '0').toFixed(2),
-        processingFee: processingFee ? toDecimal(processingFee).toFixed(2) : undefined,
-        feeMode,
         disbursementAccountId: disbursementAccountId || undefined,
         interestRate: interestRate ? toDecimal(interestRate).toFixed(2) : '0.00',
         tenureMonths,
@@ -164,8 +156,6 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
     setStatementDay(acc.statementDay ? String(acc.statementDay) : '');
     setDueDate(acc.dueDate ? String(acc.dueDate) : '');
     setPrincipal(acc.principal ?? acc.balance);
-    setProcessingFee(acc.processingFee ?? '');
-    setFeeMode(acc.feeMode ?? 'deducted');
     setDisbursementAccountId(acc.disbursementAccountId ?? 0);
     setInterestRate(acc.interestRate ?? '');
     setTenureValue(acc.tenureMonths ? String(acc.tenureMonths) : '');
@@ -460,47 +450,6 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
                   required
                   className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
                 />
-              </div>
-
-              {/* 2. Processing Fee + Mode Toggle */}
-              <div className="space-y-1.5">
-                <label className="block text-[11px] font-medium text-[#78716C]">
-                  Processing Fee Amount (₹)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  inputMode="decimal"
-                  placeholder="0.00"
-                  value={processingFee}
-                  onChange={(e) => setProcessingFee(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-                />
-                <div className="grid grid-cols-1 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setFeeMode('deducted')}
-                    className={`px-3 py-2 rounded-xl text-left text-[11px] font-medium border transition ${
-                      feeMode === 'deducted'
-                        ? 'bg-[#ECFDF5] text-[#15803D] border-[#15803D]/30'
-                        : 'bg-[#FAF8F5] text-[#78716C] border-[#E8E3DC]'
-                    }`}
-                  >
-                    Deducted from Disbursed Amount (Net = Principal - Fee)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFeeMode('separate')}
-                    className={`px-3 py-2 rounded-xl text-left text-[11px] font-medium border transition ${
-                      feeMode === 'separate'
-                        ? 'bg-[#ECFDF5] text-[#15803D] border-[#15803D]/30'
-                        : 'bg-[#FAF8F5] text-[#78716C] border-[#E8E3DC]'
-                    }`}
-                  >
-                    Paid Separately from Bank
-                  </button>
-                </div>
               </div>
 
               {/* 3. Destination Bank Account */}

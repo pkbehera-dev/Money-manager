@@ -10,6 +10,7 @@ import {
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
 import { calculateLoanSummary } from '../utils/loan';
+import { compressIconFromUrl } from '../utils/iconCompress';
 import { ConfirmDialog } from './ConfirmDialog';
 import { AmountInput } from './AmountInput';
 
@@ -40,8 +41,6 @@ function getLoanStats(loan: Account) {
 
   const summary = calculateLoanSummary({
     principal: principal.toFixed(2),
-    fee: loan.processingFee ?? '0',
-    feeMode: loan.feeMode ?? 'deducted',
     annualRate: loan.interestRate ?? '0',
     tenureMonths: totalEmis,
   });
@@ -52,9 +51,10 @@ function getLoanStats(loan: Account) {
 export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
+  const [iconUrl, setIconUrl] = useState('');
+  const [iconInput, setIconInput] = useState('');
+  const [compressingIcon, setCompressingIcon] = useState(false);
   const [principal, setPrincipal] = useState('');
-  const [processingFee, setProcessingFee] = useState('');
-  const [feeMode, setFeeMode] = useState<'deducted' | 'separate'>('deducted');
   const [disbursementAccountId, setDisbursementAccountId] = useState<number>(0);
   const [interestRate, setInterestRate] = useState('');
   const [tenureValue, setTenureValue] = useState('');
@@ -83,8 +83,6 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
 
   const loanPreview = calculateLoanSummary({
     principal,
-    fee: processingFee,
-    feeMode,
     annualRate: interestRate,
     tenureMonths,
   });
@@ -92,9 +90,10 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
   const resetForm = () => {
     setEditingLoan(null);
     setName('');
+    setIconUrl('');
+    setIconInput('');
+    setCompressingIcon(false);
     setPrincipal('');
-    setProcessingFee('');
-    setFeeMode('deducted');
     setDisbursementAccountId(0);
     setInterestRate('');
     setTenureValue('');
@@ -109,10 +108,9 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
     const loanPayload = {
       name: name.trim(),
       type: 'Loan' as const,
+      iconUrl: iconUrl || undefined,
       balance: editingLoan ? editingLoan.balance : toDecimal(principal || '0').toFixed(2),
       principal: toDecimal(principal || '0').toFixed(2),
-      processingFee: processingFee ? toDecimal(processingFee).toFixed(2) : undefined,
-      feeMode,
       disbursementAccountId: disbursementAccountId || undefined,
       interestRate: interestRate ? toDecimal(interestRate).toFixed(2) : '0.00',
       tenureMonths,
@@ -142,8 +140,6 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
     // Lower EMI mode: keep remainingEmis same, recalculate EMI
     const lowerEmiSummary = calculateLoanSummary({
       principal: newOwed.toFixed(2),
-      fee: '0',
-      feeMode: 'deducted',
       annualRate: payEmiLoan.interestRate ?? '0',
       tenureMonths: remainingEmis,
     });
@@ -409,8 +405,6 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
                 setEditingLoan(selectedLoan);
                 setName(selectedLoan.name);
                 setPrincipal(selectedLoan.principal ?? selectedLoan.balance);
-                setProcessingFee(selectedLoan.processingFee ?? '');
-                setFeeMode(selectedLoan.feeMode ?? 'deducted');
                 setDisbursementAccountId(selectedLoan.disbursementAccountId ?? 0);
                 setInterestRate(selectedLoan.interestRate ?? '');
                 setTenureValue(selectedLoan.tenureMonths ? String(selectedLoan.tenureMonths) : '');
@@ -603,6 +597,37 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
             className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
           />
 
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center shrink-0 overflow-hidden">
+              {iconUrl ? (
+                <img src={iconUrl} alt="Loan icon" className="w-full h-full object-cover" />
+              ) : (
+                <Percent size={16} className="text-[#78716C]" />
+              )}
+            </div>
+            <input
+              type="url"
+              placeholder={compressingIcon ? 'Compressing icon...' : 'Paste icon link (optional)'}
+              value={iconInput}
+              onChange={async (e) => {
+                const val = e.target.value;
+                setIconInput(val);
+                const trimmed = val.trim();
+                if (!trimmed) {
+                  setIconUrl('');
+                  return;
+                }
+                if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:image/')) {
+                  setCompressingIcon(true);
+                  const compressed = await compressIconFromUrl(trimmed, 64);
+                  setIconUrl(compressed);
+                  setCompressingIcon(false);
+                }
+              }}
+              className="flex-1 px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-xs text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+
           <div>
             <label className="block text-[11px] font-medium text-[#78716C] mb-1">
               Sanctioned Principal Amount (₹)
@@ -618,46 +643,6 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
               required
               className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
             />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-[11px] font-medium text-[#78716C]">
-              Processing Fee Amount (₹)
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              inputMode="decimal"
-              placeholder="0.00"
-              value={processingFee}
-              onChange={(e) => setProcessingFee(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-            />
-            <div className="grid grid-cols-1 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setFeeMode('deducted')}
-                className={`px-3 py-2 rounded-xl text-left text-[11px] font-medium border transition ${
-                  feeMode === 'deducted'
-                    ? 'bg-[#ECFDF5] text-[#15803D] border-[#15803D]/30'
-                    : 'bg-[#FAF8F5] text-[#78716C] border-[#E8E3DC]'
-                }`}
-              >
-                Deducted from Disbursed Amount (Net Received = Principal - Fee)
-              </button>
-              <button
-                type="button"
-                onClick={() => setFeeMode('separate')}
-                className={`px-3 py-2 rounded-xl text-left text-[11px] font-medium border transition ${
-                  feeMode === 'separate'
-                    ? 'bg-[#ECFDF5] text-[#15803D] border-[#15803D]/30'
-                    : 'bg-[#FAF8F5] text-[#78716C] border-[#E8E3DC]'
-                }`}
-              >
-                Paid Separately from Bank
-              </button>
-            </div>
           </div>
 
           <div>
@@ -794,8 +779,12 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
                 className="p-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-[#FAF8F5] transition first:rounded-t-2xl last:rounded-b-2xl"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332] shrink-0">
-                    <Percent size={17} />
+                  <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332] shrink-0 overflow-hidden">
+                    {loan.iconUrl ? (
+                      <img src={loan.iconUrl} alt={loan.name} className="w-full h-full object-cover" />
+                    ) : (
+                      <Percent size={17} />
+                    )}
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#1C1917] truncate">{loan.name}</p>

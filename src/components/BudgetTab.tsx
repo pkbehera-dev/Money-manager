@@ -12,6 +12,7 @@ import {
 } from '../db/schema';
 import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
+import { compressIconFromUrl } from '../utils/iconCompress';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
@@ -46,6 +47,9 @@ export function BudgetTab({
   const [editingGoal, setEditingGoal] = useState<GoalRecord | null>(null);
   const [goalName, setGoalName] = useState('');
   const [goalIcon, setGoalIcon] = useState('🎯');
+  const [goalIconUrl, setGoalIconUrl] = useState('');
+  const [goalIconInput, setGoalIconInput] = useState('');
+  const [compressingGoalIcon, setCompressingGoalIcon] = useState(false);
   const [goalTarget, setGoalTarget] = useState('');
   const [goalSaved, setGoalSaved] = useState('');
   const [goalDate, setGoalDate] = useState('');
@@ -217,7 +221,13 @@ export function BudgetTab({
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="text-xl shrink-0">{g.icon || '🎯'}</span>
+                      <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center shrink-0 overflow-hidden">
+                        {g.iconUrl ? (
+                          <img src={g.iconUrl} alt={g.name} className="w-full h-full object-cover" />
+                        ) : (
+                          <span className="text-lg">{g.icon || '🎯'}</span>
+                        )}
+                      </div>
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-[#1C1917] break-words">{g.name}</p>
                         <p className="text-xs text-[#78716C] tabular-nums">
@@ -245,6 +255,8 @@ export function BudgetTab({
                           setEditingGoal(g);
                           setGoalName(g.name);
                           setGoalIcon(g.icon || '🎯');
+                          setGoalIconUrl(g.iconUrl ?? '');
+                          setGoalIconInput(g.iconUrl?.startsWith('data:') ? '(Saved compressed icon)' : g.iconUrl ?? '');
                           setGoalTarget(g.targetAmount);
                           setGoalSaved(g.savedAmount);
                           setGoalDate(g.targetDate ?? '');
@@ -454,6 +466,7 @@ export function BudgetTab({
           const payload = {
             name: goalName.trim(),
             icon: goalIcon.trim() || '🎯',
+            iconUrl: goalIconUrl || undefined,
             targetAmount: toDecimal(goalTarget).toFixed(2),
             savedAmount: toDecimal(goalSaved || '0').toFixed(2),
             targetDate: goalDate || undefined,
@@ -512,6 +525,41 @@ export function BudgetTab({
               onChange={setGoalSaved}
               placeholder="0.00"
               className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+            Icon Link (Optional)
+          </label>
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center shrink-0 overflow-hidden">
+              {goalIconUrl ? (
+                <img src={goalIconUrl} alt="Goal icon" className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-base">{goalIcon || '🎯'}</span>
+              )}
+            </div>
+            <input
+              type="url"
+              placeholder={compressingGoalIcon ? 'Compressing icon...' : 'Paste icon link (optional)'}
+              value={goalIconInput}
+              onChange={async (e) => {
+                const val = e.target.value;
+                setGoalIconInput(val);
+                const trimmed = val.trim();
+                if (!trimmed) {
+                  setGoalIconUrl('');
+                  return;
+                }
+                if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:image/')) {
+                  setCompressingGoalIcon(true);
+                  const compressed = await compressIconFromUrl(trimmed, 64);
+                  setGoalIconUrl(compressed);
+                  setCompressingGoalIcon(false);
+                }
+              }}
+              className="flex-1 px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-xs text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
             />
           </div>
         </div>

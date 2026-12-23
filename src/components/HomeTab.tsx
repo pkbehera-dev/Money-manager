@@ -214,6 +214,10 @@ export function HomeTab({
   const investmentsTotal = investments
     .filter((inv) => inv.status !== 'closed')
     .reduce((sum, inv) => sum.plus(toDecimal(inv.currentValue)), new Decimal(0));
+  const investmentsCost = investments
+    .filter((inv) => inv.status !== 'closed')
+    .reduce((sum, inv) => sum.plus(toDecimal(inv.investedAmount)), new Decimal(0));
+  const investmentsGain = investmentsTotal.minus(investmentsCost);
 
   const loansAndCardsTotal = accounts
     .filter((a) => !a.archived && (a.type === 'Loan' || a.type === 'Credit Card'))
@@ -237,6 +241,46 @@ export function HomeTab({
     ? budgetedMonthlyExpense.div(totalBudgetLimit).times(100).toNumber()
     : 0;
   const budgetUsedPct = Math.min(100, Math.max(0, rawBudgetUsedPct));
+
+  // Top spending category this month & safe daily spend
+  const spendByCat = new Map<number, Decimal>();
+  for (const t of transactions) {
+    if (t.type === 'Expense' && t.categoryId && t.date.startsWith(currentMonth)) {
+      spendByCat.set(t.categoryId, (spendByCat.get(t.categoryId) ?? new Decimal(0)).plus(toDecimal(t.amount)));
+    }
+  }
+  let topCatName = '';
+  let topCatAmt = new Decimal(0);
+  for (const [cid, amt] of spendByCat.entries()) {
+    if (amt.greaterThan(topCatAmt)) {
+      topCatAmt = amt;
+      topCatName = categoryMap.get(cid)?.name ?? 'Other';
+    }
+  }
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const remainingDays = Math.max(1, daysInMonth - now.getDate() + 1);
+  const budgetRemaining = Decimal.max(0, totalBudgetLimit.minus(budgetedMonthlyExpense));
+  const safeDailySpend = totalBudgetLimit.greaterThan(0)
+    ? budgetRemaining.div(remainingDays)
+    : null;
+
+  // Combined Credit Card utilization
+  const activeCardsWithLimit = accounts.filter(
+    (a) => !a.archived && a.type === 'Credit Card' && a.cardLimit && toDecimal(a.cardLimit).greaterThan(0)
+  );
+  const totalCardOwed = activeCardsWithLimit.reduce((s, c) => s.plus(toDecimal(c.balance)), new Decimal(0));
+  const totalCardLimit = activeCardsWithLimit.reduce((s, c) => s.plus(toDecimal(c.cardLimit!)), new Decimal(0));
+  const cardUtilPct = totalCardLimit.greaterThan(0)
+    ? totalCardOwed.div(totalCardLimit).times(100).toDecimalPlaces(1).toNumber()
+    : 0;
+
+  // Active Goals summary
+  const activeGoals = goals.filter((g) => g.status !== 'completed');
+  const goalsSaved = activeGoals.reduce((s, g) => s.plus(toDecimal(g.savedAmount)), new Decimal(0));
+  const goalsTarget = activeGoals.reduce((s, g) => s.plus(toDecimal(g.targetAmount)), new Decimal(0));
+  const goalsPct = goalsTarget.greaterThan(0)
+    ? Math.min(100, goalsSaved.div(goalsTarget).times(100).toNumber())
+    : 0;
 
   const urgentAlerts = alerts
     .filter((a) => a.tier === 'critical' || a.tier === 'upcoming')
@@ -313,6 +357,16 @@ export function HomeTab({
           <div>
             <p className="text-[#78716C]">Investments</p>
             <p className="font-semibold text-[#15803D]">{maskINR(investmentsTotal)}</p>
+            {investmentsCost.greaterThan(0) && !privacyMasked && (
+              <p
+                className={`text-[10px] font-medium ${
+                  investmentsGain.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
+                }`}
+              >
+                {investmentsGain.isNegative() ? '-' : '+'}
+                {formatINR(investmentsGain.abs())}
+              </p>
+            )}
           </div>
           <div>
             <p className="text-[#78716C]">Loans & Cards</p>
@@ -383,6 +437,100 @@ export function HomeTab({
           </div>
         </button>
       </div>
+
+      {/* Top Category & Safe Daily Spend */}
+      {(topCatName || safeDailySpend !== null) && (
+        <div className="grid grid-cols-2 gap-3">
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3.5">
+            <p className="text-[11px] font-medium text-[#78716C]">Top Spend</p>
+            <p className="text-sm font-bold text-[#1C1917] truncate mt-0.5">
+              {topCatName || '—'}
+            </p>
+            <p className="text-[11px] text-[#C2410C] font-semibold tabular-nums">
+              {topCatName ? maskINR(topCatAmt) : 'No expenses'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onGoToBudgets}
+            className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3.5 text-left active:scale-[0.98] transition-transform"
+          >
+            <p className="text-[11px] font-medium text-[#78716C]">Safe Daily Spend</p>
+            <p className="text-sm font-bold text-[#1B4332] tabular-nums mt-0.5">
+              {safeDailySpend !== null ? `${maskINR(safeDailySpend)}/d` : 'Set budget'}
+            </p>
+            <p className="text-[11px] text-[#78716C] tabular-nums">
+              {remainingDays} day{remainingDays === 1 ? '' : 's'} left
+            </p>
+          </button>
+        </div>
+      )}
+
+      {/* Credit Utilization & Goals Snapshot */}
+      {(activeCardsWithLimit.length > 0 || activeGoals.length > 0) && (
+        <div className="grid grid-cols-2 gap-3">
+          {activeCardsWithLimit.length > 0 && (
+            <button
+              type="button"
+              onClick={onGoToAccounts}
+              className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3.5 text-left space-y-1.5 active:scale-[0.98] transition-transform"
+            >
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-[#78716C]">Card Used</span>
+                <span
+                  className={`font-bold tabular-nums ${
+                    cardUtilPct >= 80
+                      ? 'text-[#C2410C]'
+                      : cardUtilPct >= 30
+                        ? 'text-amber-600'
+                        : 'text-[#15803D]'
+                  }`}
+                >
+                  {cardUtilPct}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    cardUtilPct >= 80
+                      ? 'bg-[#C2410C]'
+                      : cardUtilPct >= 30
+                        ? 'bg-amber-600'
+                        : 'bg-[#15803D]'
+                  }`}
+                  style={{ width: `${Math.min(100, Math.max(0, cardUtilPct))}%` }}
+                />
+              </div>
+              <p className="text-[10px] text-[#78716C] tabular-nums truncate">
+                {maskINR(totalCardOwed)} / {maskINR(totalCardLimit)}
+              </p>
+            </button>
+          )}
+          {activeGoals.length > 0 && (
+            <button
+              type="button"
+              onClick={onGoToBudgets}
+              className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3.5 text-left space-y-1.5 active:scale-[0.98] transition-transform"
+            >
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-[#78716C]">Goals ({activeGoals.length})</span>
+                <span className="font-bold text-[#1B4332] tabular-nums">
+                  {goalsPct.toFixed(0)}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#1B4332] transition-all"
+                  style={{ width: `${goalsPct}%` }}
+                />
+              </div>
+              <p className="text-[10px] text-[#78716C] tabular-nums truncate">
+                {maskINR(goalsSaved)} / {maskINR(goalsTarget)}
+              </p>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Action Needed Strip */}
       {urgentAlerts.length > 0 && (

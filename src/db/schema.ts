@@ -19,8 +19,6 @@ export interface Account {
   dueDate?: number;
   // Loan fields
   principal?: string;
-  processingFee?: string;
-  feeMode?: 'deducted' | 'separate';
   disbursementAccountId?: number;
   interestRate?: string;
   tenureMonths?: number;
@@ -114,6 +112,7 @@ export interface GoalRecord {
   id?: number;
   name: string;
   icon?: string;
+  iconUrl?: string;
   targetAmount: string;
   savedAmount: string;
   targetDate?: string;
@@ -500,13 +499,8 @@ export async function createLoanAccountAtomic(
     if (loanInput.disbursementAccountId) {
       const bankAcc = await db.accounts.get(loanInput.disbursementAccountId);
       if (bankAcc) {
-        const fee = loanInput.processingFee ? toDecimal(loanInput.processingFee).toFixed(2) : '0.00';
-        const credited =
-          loanInput.feeMode === 'separate'
-            ? subtractAmount(netDisbursed, fee)
-            : netDisbursed;
         await db.accounts.update(bankAcc.id!, {
-          balance: addAmount(bankAcc.balance, credited),
+          balance: addAmount(bankAcc.balance, netDisbursed),
         });
 
         // Log Income transaction under "Loans" category
@@ -535,33 +529,6 @@ export async function createLoanAccountAtomic(
           note: `Loan disbursed: ${loanInput.name}`,
           createdAt: Date.now(),
         });
-
-        // If processing fee paid separately, log under "Fees"
-        if (loanInput.feeMode === 'separate' && toDecimal(fee).greaterThan(0)) {
-          let feesCat = await db.categories
-            .filter((c) => c.type === 'Expense' && c.name.toLowerCase() === 'fees')
-            .first();
-          let feesCatId = feesCat?.id;
-          if (!feesCatId) {
-            feesCatId = await db.categories.add({
-              name: 'Fees',
-              type: 'Expense',
-              color: '#64748b',
-              icon: 'wallet',
-            });
-          }
-          await db.transactions.add({
-            type: 'Expense',
-            amount: fee,
-            categoryId: feesCatId,
-            accountId: bankAcc.id!,
-            payee: loanInput.name,
-            date: today,
-            time: nowTime,
-            note: `Loan processing fee: ${loanInput.name}`,
-            createdAt: Date.now() + 1,
-          });
-        }
       }
     }
     return loanId;
@@ -1029,8 +996,6 @@ export async function loadSampleData(): Promise<void> {
         type: 'Loan',
         balance: '181440.00',
         principal: '200000.00',
-        processingFee: '2000.00',
-        feeMode: 'deducted',
         disbursementAccountId: hdfcId,
         interestRate: '10.50',
         tenureMonths: 24,
