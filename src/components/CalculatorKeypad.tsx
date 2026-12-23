@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import Decimal from 'decimal.js';
 import { Delete } from 'lucide-react';
+import { formatINR } from '../utils/currency';
+
+function haptic(pattern: number | number[] = 10): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(pattern);
+    }
+  } catch {
+    // ignore unsupported browsers
+  }
+}
 
 interface CalculatorKeypadProps {
   isOpen: boolean;
@@ -86,20 +97,24 @@ export function evaluateDecimalExpression(expr: string): string {
 export function CalculatorKeypad({ isOpen, value, onChange, onClose }: CalculatorKeypadProps) {
   const [expr, setExpr] = useState(value || '');
   const longPressTimerRef = useRef<number | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('mm-keypad-toggle', { detail: isOpen }));
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       setExpr(value || '');
     }
+    wasOpenRef.current = isOpen;
     return () => {
       window.dispatchEvent(new CustomEvent('mm-keypad-toggle', { detail: false }));
     };
   }, [isOpen, value]);
 
   const hasOperator = OPS.some((op) => expr.includes(op));
+  const livePreview = hasOperator ? evaluateDecimalExpression(expr) : '';
 
   const appendChar = (ch: string) => {
+    haptic(10);
     setExpr((prev) => {
       if (isOp(ch)) {
         if (!prev) return prev;
@@ -135,6 +150,7 @@ export function CalculatorKeypad({ isOpen, value, onChange, onClose }: Calculato
   };
 
   const handleBackspace = () => {
+    haptic(10);
     setExpr((prev) => {
       const next = prev.slice(0, -1);
       if (!OPS.some((op) => next.includes(op))) {
@@ -145,11 +161,13 @@ export function CalculatorKeypad({ isOpen, value, onChange, onClose }: Calculato
   };
 
   const handleClear = () => {
+    haptic([10, 25, 10]);
     setExpr('');
     onChange('');
   };
 
   const handleEvaluateOrDone = () => {
+    haptic(12);
     if (hasOperator) {
       const res = evaluateDecimalExpression(expr);
       setExpr(res);
@@ -208,6 +226,16 @@ export function CalculatorKeypad({ isOpen, value, onChange, onClose }: Calculato
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center pointer-events-none">
       <div className="pointer-events-auto w-full max-w-md rounded-t-2xl bg-[#FAF8F5] border-t border-x border-[#E8E3DC] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] space-y-2.5 animate-slide-up">
+        {hasOperator && (
+          <div className="flex items-center justify-between px-2.5 py-1.5 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-xs tabular-nums">
+            <span className="text-[#78716C] truncate">{expr}</span>
+            {livePreview && (
+              <span className="font-semibold text-[#1B4332] shrink-0 ml-2">
+                = {formatINR(livePreview)}
+              </span>
+            )}
+          </div>
+        )}
         {/* 4-Column Tactile Grid */}
         <div className="grid grid-cols-4 gap-2">
           {buttons.map((btn) => {

@@ -94,7 +94,7 @@ export function TransactionModal({
       setTime(new Date().toTimeString().slice(0, 5));
       setNote('');
     }
-  }, [isOpen, editingTx, accounts]);
+  }, [isOpen, editingTx]);
 
   if (!isOpen) return null;
 
@@ -171,7 +171,7 @@ export function TransactionModal({
     }
 
     if (type === 'Transfer') {
-      if (editingTx && !editingTx.toAccountId) {
+      if (editingTx && editingTx.type === 'Transfer' && !editingTx.toAccountId) {
         // Editing a single-account external transfer (Investment / Goal / FD)
         const fId = fromKey.startsWith('acc:') ? Number(fromKey.slice(4)) : editingTx.accountId;
         setSaving(true);
@@ -415,7 +415,7 @@ export function TransactionModal({
             )}
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form noValidate onSubmit={handleSubmit} className="space-y-4">
             {/* 3 Tabs: Expenses, Income, Transfer */}
             <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC]">
               {(

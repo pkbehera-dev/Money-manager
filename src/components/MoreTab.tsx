@@ -51,6 +51,7 @@ import { RecurringView } from './RecurringView';
 import { InvestmentsView } from './InvestmentsView';
 import { BudgetTab } from './BudgetTab';
 import { FormSheet } from './FormSheet';
+import { AmountInput } from './AmountInput';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   getAlertPreferences,
@@ -533,14 +534,10 @@ export function MoreTab({
             <label className="block text-[11px] font-medium text-[#78716C] mb-1">
               Minimum Balance Alert Threshold (₹)
             </label>
-            <input
-              type="number"
-              step="1"
-              min="0"
-              inputMode="decimal"
-              placeholder="e.g., 2000 (optional)"
+            <AmountInput
               value={alertPrefs.minBalanceThreshold}
-              onChange={(e) => updatePrefs({ minBalanceThreshold: e.target.value })}
+              onChange={(val) => updatePrefs({ minBalanceThreshold: val })}
+              placeholder="e.g., 2000 (optional)"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
             />
           </div>
@@ -548,14 +545,10 @@ export function MoreTab({
             <label className="block text-[11px] font-medium text-[#78716C] mb-1">
               Large Expense Alert Threshold (₹)
             </label>
-            <input
-              type="number"
-              step="1"
-              min="0"
-              inputMode="decimal"
-              placeholder="e.g., 5000 (optional)"
+            <AmountInput
               value={alertPrefs.largeExpenseThreshold}
-              onChange={(e) => updatePrefs({ largeExpenseThreshold: e.target.value })}
+              onChange={(val) => updatePrefs({ largeExpenseThreshold: val })}
+              placeholder="e.g., 5000 (optional)"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
             />
           </div>

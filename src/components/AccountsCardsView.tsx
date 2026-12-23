@@ -13,6 +13,7 @@ import { compressIconFromUrl } from '../utils/iconCompress';
 import { calculateLoanSummary } from '../utils/loan';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
+import { AmountInput } from './AmountInput';
 
 interface AccountsCardsViewProps {
   accounts: Account[];
@@ -784,13 +785,10 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
           <label className="block text-[11px] font-medium text-[#78716C] mb-1">
             {type === 'Credit Card' ? 'Amount You Owe Now (₹)' : 'Current Balance (₹)'}
           </label>
-          <input
-            type="number"
-            step="0.01"
-            inputMode="decimal"
-            placeholder="0.00"
+          <AmountInput
             value={balance}
-            onChange={(e) => setBalance(e.target.value)}
+            onChange={setBalance}
+            placeholder="0.00"
             required
             className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
           />
@@ -800,13 +798,10 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
           <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="block text-[11px] font-medium text-[#78716C] mb-1">Limit (₹)</label>
-              <input
-                type="number"
-                step="0.01"
-                inputMode="decimal"
-                placeholder="100000"
+              <AmountInput
                 value={cardLimit}
-                onChange={(e) => setCardLimit(e.target.value)}
+                onChange={setCardLimit}
+                placeholder="100000"
                 className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-xs text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
               />
             </div>
@@ -934,13 +929,9 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
                 <label className="block text-xs font-medium text-[#78716C] mb-1">
                   EMI Amount (₹)
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  inputMode="decimal"
+                <AmountInput
                   value={emiAmount}
-                  onChange={(e) => setEmiAmount(e.target.value)}
+                  onChange={setEmiAmount}
                   required
                   className="w-full px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
                 />

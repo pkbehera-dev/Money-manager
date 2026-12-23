@@ -5,6 +5,7 @@ import { db, type LentBorrowedRecord } from '../db/schema';
 import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
+import { AmountInput } from './AmountInput';
 
 interface LentBorrowedViewProps {
   onBack: () => void;
@@ -182,14 +183,10 @@ export function LentBorrowedView({ onBack }: LentBorrowedViewProps) {
         <div className="grid grid-cols-2 gap-2.5">
           <div>
             <label className="block text-[11px] font-medium text-[#78716C] mb-1">Amount (₹)</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              inputMode="decimal"
-              placeholder="0.00"
+            <AmountInput
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={setAmount}
+              placeholder="0.00"
               required
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
             />

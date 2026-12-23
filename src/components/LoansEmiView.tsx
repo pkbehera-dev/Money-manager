@@ -11,6 +11,7 @@ import {
 import { formatINR, toDecimal } from '../utils/currency';
 import { calculateLoanSummary } from '../utils/loan';
 import { ConfirmDialog } from './ConfirmDialog';
+import { AmountInput } from './AmountInput';
 
 interface LoansEmiViewProps {
   accounts: Account[];
@@ -249,13 +250,9 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
             <label className="block text-xs font-medium text-[#78716C] mb-1">
               {isPrepay ? 'Prepay Amount (₹)' : 'EMI Amount (₹)'}
             </label>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              inputMode="decimal"
+            <AmountInput
               value={emiAmount}
-              onChange={(e) => setEmiAmount(e.target.value)}
+              onChange={setEmiAmount}
               required
               className="w-full px-3 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
             />
