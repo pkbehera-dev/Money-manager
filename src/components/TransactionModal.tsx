@@ -1,17 +1,23 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, X } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { ArrowLeft, CreditCard, Landmark, Target, TrendingUp, Wallet, X } from 'lucide-react';
 import {
+  addOrWithdrawGoalMoneyAtomic,
   addTransactionAtomic,
   applyAccountDelta,
+  db,
   isLiabilityAccount,
   updateTransactionAtomic,
+  withdrawMutualFundAtomic,
   type Account,
   type Category,
   type TransactionRecord,
   type TransactionType,
 } from '../db/schema';
-import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
+import { addAmount, formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
+import { CategoryIcon } from '../utils/icons';
 import { AmountInput } from './AmountInput';
+import { SelectSheet, type SelectOption } from './SelectSheet';
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -35,6 +41,8 @@ export function TransactionModal({
   const [fee, setFee] = useState('');
   const [accountId, setAccountId] = useState<number>(0);
   const [toAccountId, setToAccountId] = useState<number>(0);
+  const [fromKey, setFromKey] = useState<string>('');
+  const [toKey, setToKey] = useState<string>('');
   const [categoryId, setCategoryId] = useState<number | undefined>(undefined);
   const [payee, setPayee] = useState('');
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -42,6 +50,11 @@ export function TransactionModal({
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+  const goals = useLiveQuery(() => db.goals.toArray(), [], []);
+  const activeInvestments = investments.filter((inv) => inv.status !== 'closed');
+  const activeGoals = goals.filter((g) => g.status !== 'completed');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -52,17 +65,23 @@ export function TransactionModal({
       setFee(editingTx.fee ?? '');
       setAccountId(editingTx.accountId);
       setToAccountId(editingTx.toAccountId ?? 0);
+      setFromKey(editingTx.accountId ? `acc:${editingTx.accountId}` : '');
+      setToKey(editingTx.toAccountId ? `acc:${editingTx.toAccountId}` : '');
       setCategoryId(editingTx.categoryId);
       setPayee(editingTx.payee ?? '');
       setDate(editingTx.date);
       setTime(editingTx.time ?? new Date().toTimeString().slice(0, 5));
       setNote(editingTx.note ?? '');
     } else {
+      const firstId = accounts[0]?.id ?? 0;
+      const secondId = accounts[1]?.id ?? accounts[0]?.id ?? 0;
       setType('Expense');
       setAmount('');
       setFee('');
-      setAccountId(accounts[0]?.id ?? 0);
-      setToAccountId(accounts[1]?.id ?? accounts[0]?.id ?? 0);
+      setAccountId(firstId);
+      setToAccountId(secondId);
+      setFromKey(firstId ? `acc:${firstId}` : '');
+      setToKey(secondId ? `acc:${secondId}` : '');
       setCategoryId(undefined);
       setPayee('');
       setDate(new Date().toISOString().slice(0, 10));
@@ -73,7 +92,68 @@ export function TransactionModal({
 
   if (!isOpen) return null;
 
-  const filteredCategories = categories.filter((c) => c.type === type);
+  const filteredCategories = categories.filter((c) => {
+    if (c.type !== type) return false;
+    const lower = c.name.trim().toLowerCase();
+    return lower !== 'goals' && lower !== 'investments';
+  });
+
+  const categoryOptions: SelectOption[] = [
+    { value: '', label: 'Uncategorized' },
+    ...filteredCategories.map((cat) => ({
+      value: String(cat.id ?? ''),
+      label: cat.name,
+      icon: <CategoryIcon icon={cat.icon} color={cat.color} size={16} />,
+    })),
+  ];
+
+  const accountIcon = (acc: Account) =>
+    acc.type === 'Credit Card' ? (
+      <CreditCard size={16} className="text-[#C2410C]" />
+    ) : acc.type === 'Bank' ? (
+      <Landmark size={16} className="text-[#1B4332]" />
+    ) : (
+      <Wallet size={16} className="text-[#78716C]" />
+    );
+
+  const accountOptions: SelectOption[] = accounts
+    .filter((a) => !a.archived)
+    .map((acc) => ({
+      value: String(acc.id ?? ''),
+      label: `${acc.name}${acc.last4 ? ` ••${acc.last4}` : ''}`,
+      subtitle: acc.type,
+      rightText: formatINR(acc.balance),
+      icon: accountIcon(acc),
+    }));
+
+  const transferOptions: SelectOption[] = [
+    ...accounts
+      .filter((a) => !a.archived)
+      .map((acc) => ({
+        value: `acc:${acc.id}`,
+        label: `${acc.name}${acc.last4 ? ` ••${acc.last4}` : ''}`,
+        subtitle: acc.type,
+        rightText: formatINR(acc.balance),
+        group: 'Accounts',
+        icon: accountIcon(acc),
+      })),
+    ...activeInvestments.map((inv) => ({
+      value: `inv:${inv.id}`,
+      label: inv.name,
+      subtitle: inv.type,
+      rightText: formatINR(inv.currentValue),
+      group: 'Investments',
+      icon: <TrendingUp size={16} className="text-[#15803D]" />,
+    })),
+    ...activeGoals.map((g) => ({
+      value: `goal:${g.id}`,
+      label: `${g.icon ? `${g.icon} ` : ''}${g.name}`,
+      subtitle: 'Goal',
+      rightText: formatINR(g.savedAmount),
+      group: 'Goals',
+      icon: <Target size={16} className="text-[#1B4332]" />,
+    })),
+  ];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,23 +163,126 @@ export function TransactionModal({
       setError('Please enter a valid positive amount.');
       return;
     }
-    if (!accountId) {
-      setError('Please select an account.');
-      return;
-    }
+
     if (type === 'Transfer') {
-      if (!toAccountId) {
-        setError('Please select a destination account.');
+      if (!fromKey || !toKey) {
+        setError('Please select both source and destination.');
         return;
       }
-      if (toAccountId === accountId) {
-        setError('Source and destination accounts must be different.');
+      if (fromKey === toKey) {
+        setError('Source and destination must be different.');
         return;
       }
       if (fee.trim() && toDecimal(fee).isNegative()) {
         setError('Fee cannot be negative.');
         return;
       }
+
+      const [fromKind, fromIdStr] = fromKey.split(':');
+      const [toKind, toIdStr] = toKey.split(':');
+      const fId = Number(fromIdStr);
+      const tId = Number(toIdStr);
+
+      setSaving(true);
+      try {
+        if (!editingTx && fromKind === 'acc' && toKind === 'goal') {
+          await addOrWithdrawGoalMoneyAtomic({
+            goalId: tId,
+            mode: 'add',
+            amount: amount.trim(),
+            accountId: fId,
+            syncBank: true,
+            date,
+            note: note.trim() || undefined,
+          });
+          onClose();
+          return;
+        }
+        if (!editingTx && fromKind === 'goal' && toKind === 'acc') {
+          await addOrWithdrawGoalMoneyAtomic({
+            goalId: fId,
+            mode: 'withdraw',
+            amount: amount.trim(),
+            accountId: tId,
+            syncBank: true,
+            date,
+            note: note.trim() || undefined,
+          });
+          onClose();
+          return;
+        }
+        if (!editingTx && fromKind === 'acc' && toKind === 'inv') {
+          const amtStr = toDecimal(amount).toFixed(2);
+          await db.transaction('rw', [db.accounts, db.investments, db.transactions], async () => {
+            const srcAcc = await db.accounts.get(fId);
+            const inv = await db.investments.get(tId);
+            if (!srcAcc || !inv) throw new Error('Account or investment not found.');
+            await db.accounts.update(srcAcc.id!, {
+              balance: applyAccountDelta(srcAcc, toDecimal(amtStr).negated().toFixed(2)),
+            });
+            await db.investments.update(inv.id!, {
+              investedAmount: addAmount(inv.investedAmount, amtStr),
+              currentValue: addAmount(inv.currentValue, amtStr),
+              updatedAt: Date.now(),
+            });
+            await db.transactions.add({
+              type: 'Transfer',
+              amount: amtStr,
+              accountId: srcAcc.id!,
+              date,
+              time: time || undefined,
+              note: note.trim() || `Investment: ${inv.name}`,
+              createdAt: Date.now(),
+            });
+          });
+          onClose();
+          return;
+        }
+        if (!editingTx && fromKind === 'inv' && toKind === 'acc') {
+          await withdrawMutualFundAtomic({
+            investmentId: fId,
+            amount: amount.trim(),
+            toAccountId: tId,
+            date,
+            note: note.trim() || undefined,
+          });
+          onClose();
+          return;
+        }
+        if (fromKind !== 'acc' || toKind !== 'acc') {
+          setError('Transfers involving Investments or Goals must go to/from an Account.');
+          return;
+        }
+
+        const payload = {
+          type,
+          amount: amount.trim(),
+          fee: fee.trim() ? fee.trim() : undefined,
+          accountId: fId,
+          toAccountId: tId,
+          categoryId: undefined,
+          payee: undefined,
+          date,
+          time: time || undefined,
+          note: note.trim() || undefined,
+        };
+        if (editingTx?.id) {
+          await updateTransactionAtomic(editingTx.id, payload);
+        } else {
+          await addTransactionAtomic(payload);
+        }
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to save transaction.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    if (!accountId) {
+      setError('Please select an account.');
+      return;
     }
 
     setSaving(true);
@@ -107,11 +290,11 @@ export function TransactionModal({
       const payload = {
         type,
         amount: amount.trim(),
-        fee: type === 'Transfer' && fee.trim() ? fee.trim() : undefined,
+        fee: undefined,
         accountId,
-        toAccountId: type === 'Transfer' ? toAccountId : undefined,
-        categoryId: type === 'Transfer' ? undefined : categoryId,
-        payee: type !== 'Transfer' && payee.trim() ? payee.trim() : undefined,
+        toAccountId: undefined,
+        categoryId,
+        payee: payee.trim() ? payee.trim() : undefined,
         date,
         time: time || undefined,
         note: note.trim() || undefined,
@@ -231,20 +414,13 @@ export function TransactionModal({
                     <label className="block text-xs font-medium text-[#78716C] mb-1.5">
                       Category
                     </label>
-                    <select
-                      value={categoryId ?? ''}
-                      onChange={(e) =>
-                        setCategoryId(e.target.value ? Number(e.target.value) : undefined)
-                      }
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm focus:outline-none focus:border-[#1B4332]"
-                    >
-                      <option value="">Uncategorized</option>
-                      {filteredCategories.map((cat) => (
-                        <option key={cat.id} value={cat.id}>
-                          {cat.name}
-                        </option>
-                      ))}
-                    </select>
+                    <SelectSheet
+                      title="Select Category"
+                      value={categoryId !== undefined ? String(categoryId) : ''}
+                      options={categoryOptions}
+                      placeholder="Uncategorized"
+                      onChange={(val) => setCategoryId(val ? Number(val) : undefined)}
+                    />
                   </div>
 
                   {/* Account */}
@@ -252,17 +428,13 @@ export function TransactionModal({
                     <label className="block text-xs font-medium text-[#78716C] mb-1.5">
                       Account
                     </label>
-                    <select
-                      value={accountId}
-                      onChange={(e) => setAccountId(Number(e.target.value))}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm focus:outline-none focus:border-[#1B4332]"
-                    >
-                      {accounts.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.name} ({acc.type})
-                        </option>
-                      ))}
-                    </select>
+                    <SelectSheet
+                      title="Select Account"
+                      value={accountId ? String(accountId) : ''}
+                      options={accountOptions}
+                      placeholder="Select account"
+                      onChange={(val) => setAccountId(Number(val))}
+                    />
                   </div>
 
                   {/* Paid to / Paid from (Payee/Payer) */}
@@ -281,42 +453,40 @@ export function TransactionModal({
                 </>
               ) : (
                 <>
-                  {/* From Account */}
+                  {/* From Account / Investment / Goal */}
                   <div>
                     <label className="block text-xs font-medium text-[#78716C] mb-1.5">
                       From
                     </label>
-                    <select
-                      value={accountId}
-                      onChange={(e) => setAccountId(Number(e.target.value))}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm focus:outline-none focus:border-[#1B4332]"
-                    >
-                      {accounts.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.name} ({acc.type})
-                        </option>
-                      ))}
-                    </select>
+                    <SelectSheet
+                      title="Transfer From"
+                      value={fromKey}
+                      options={transferOptions}
+                      placeholder="Select source"
+                      onChange={(val) => {
+                        setFromKey(val);
+                        if (val.startsWith('acc:')) setAccountId(Number(val.slice(4)));
+                      }}
+                    />
                   </div>
 
-                  {/* To Account */}
+                  {/* To Account / Investment / Goal */}
                   <div>
                     <label className="block text-xs font-medium text-[#78716C] mb-1.5">
                       To
                     </label>
-                    <select
-                      value={toAccountId}
-                      onChange={(e) => setToAccountId(Number(e.target.value))}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm focus:outline-none focus:border-[#1B4332]"
-                    >
-                      <option value={0}>Select destination account</option>
-                      {accounts.map((acc) => (
-                        <option key={acc.id} value={acc.id}>
-                          {acc.name} ({acc.type})
-                        </option>
-                      ))}
-                    </select>
+                    <SelectSheet
+                      title="Transfer To"
+                      value={toKey}
+                      options={transferOptions}
+                      placeholder="Select destination"
+                      onChange={(val) => {
+                        setToKey(val);
+                        if (val.startsWith('acc:')) setToAccountId(Number(val.slice(4)));
+                      }}
+                    />
                     {(() => {
+                      if (!fromKey.startsWith('acc:') || !toKey.startsWith('acc:')) return null;
                       const srcAcc = accounts.find((a) => a.id === accountId);
                       const destAcc = accounts.find((a) => a.id === toAccountId);
                       if (!srcAcc || !destAcc || srcAcc.id === destAcc.id) return null;

@@ -1,6 +1,7 @@
 import {
   db,
   SCHEMA_VERSION,
+  SYSTEM_CATEGORIES,
   type Account,
   type Budget,
   type Category,
@@ -144,6 +145,12 @@ export function validateBackupPayload(raw: unknown): raw is BackupPayload {
     }
   }
 
+  for (const key of ['investments', 'lentBorrowed', 'recurring', 'goals'] as const) {
+    if (data[key] !== undefined && !Array.isArray(data[key])) {
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -200,9 +207,21 @@ export async function importBackupData(
         if (payload.data.goals && payload.data.goals.length > 0) {
           await db.goals.bulkAdd(payload.data.goals);
         }
+
+        // Ensure all 4 required system categories exist even when restoring an older backup.
+        const currentCats = await db.categories.toArray();
+        const catKeys = new Set(currentCats.map((c) => `${c.type}:${c.name.trim().toLowerCase()}`));
+        for (const sysCat of SYSTEM_CATEGORIES) {
+          const key = `${sysCat.type}:${sysCat.name.toLowerCase()}`;
+          if (!catKeys.has(key)) {
+            await db.categories.add(sysCat);
+            catKeys.add(key);
+          }
+        }
       } else {
-        // Merge mode: remap IDs to avoid collisions
+        // Merge mode: remap IDs and deduplicate categories by type+name
         const accountIdMap = new Map<number, number>();
+        const loansToRemap: Array<{ newId: number; oldDisbursementId: number }> = [];
         for (const acc of payload.data.accounts) {
           const oldId = acc.id;
           const { id: _id, ...rest } = acc;
@@ -210,15 +229,37 @@ export async function importBackupData(
           if (oldId !== undefined) {
             accountIdMap.set(oldId, newId);
           }
+          if (rest.disbursementAccountId !== undefined) {
+            loansToRemap.push({ newId, oldDisbursementId: rest.disbursementAccountId });
+          }
+        }
+        for (const item of loansToRemap) {
+          const mapped = accountIdMap.get(item.oldDisbursementId);
+          if (mapped !== undefined) {
+            await db.accounts.update(item.newId, { disbursementAccountId: mapped });
+          }
+        }
+
+        const existingCats = await db.categories.toArray();
+        const existingCatByKey = new Map<string, number>();
+        for (const c of existingCats) {
+          if (c.id !== undefined) {
+            existingCatByKey.set(`${c.type}:${c.name.trim().toLowerCase()}`, c.id);
+          }
         }
 
         const categoryIdMap = new Map<number, number>();
         for (const cat of payload.data.categories) {
           const oldId = cat.id;
-          const { id: _id, ...rest } = cat;
-          const newId = await db.categories.add(rest);
-          if (oldId !== undefined) {
-            categoryIdMap.set(oldId, newId);
+          const key = `${cat.type}:${cat.name.trim().toLowerCase()}`;
+          const existingId = existingCatByKey.get(key);
+          if (existingId !== undefined) {
+            if (oldId !== undefined) categoryIdMap.set(oldId, existingId);
+          } else {
+            const { id: _id, ...rest } = cat;
+            const newId = await db.categories.add(rest);
+            existingCatByKey.set(key, newId);
+            if (oldId !== undefined) categoryIdMap.set(oldId, newId);
           }
         }
 
@@ -258,6 +299,27 @@ export async function importBackupData(
                 inv.sourceAccountId !== undefined
                   ? accountIdMap.get(inv.sourceAccountId)
                   : undefined,
+            });
+          }
+        }
+        if (payload.data.lentBorrowed) {
+          for (const lb of payload.data.lentBorrowed) {
+            const { id: _id, ...rest } = lb;
+            await db.lentBorrowed.add(rest);
+          }
+        }
+        if (payload.data.recurring) {
+          for (const rec of payload.data.recurring) {
+            const { id: _id, ...rest } = rec;
+            const mappedAccountId = accountIdMap.get(rec.accountId);
+            if (mappedAccountId === undefined) continue;
+            await db.recurring.add({
+              ...rest,
+              accountId: mappedAccountId,
+              toAccountId:
+                rec.toAccountId !== undefined ? accountIdMap.get(rec.toAccountId) : undefined,
+              categoryId:
+                rec.categoryId !== undefined ? categoryIdMap.get(rec.categoryId) : undefined,
             });
           }
         }
