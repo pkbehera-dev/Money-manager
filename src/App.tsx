@@ -1,15 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeftRight, BarChart3, ChevronLeft, Home, MoreHorizontal, Sparkles } from 'lucide-react';
 import { db, ensureSystemCategories, processDueInvestments, processDueRecurring, requestPersistentStorage, type TransactionRecord } from './db/schema';
 import { HomeTab } from './components/HomeTab';
 import { TransactionsTab } from './components/TransactionsTab';
-import { InsightsView } from './components/InsightsView';
-import { MoreTab, type MoreSection } from './components/MoreTab';
-import { NeroAiTab } from './components/NeroAiTab';
-import { TransactionModal } from './components/TransactionModal';
-import { AccountDetailView } from './components/AccountDetailView';
+import type { MoreSection } from './components/MoreTab';
 import type { AlertActionType } from './utils/alerts';
+
+const InsightsView = lazy(() =>
+  import('./components/InsightsView').then((m) => ({ default: m.InsightsView }))
+);
+const MoreTab = lazy(() =>
+  import('./components/MoreTab').then((m) => ({ default: m.MoreTab }))
+);
+const NeroAiTab = lazy(() =>
+  import('./components/NeroAiTab').then((m) => ({ default: m.NeroAiTab }))
+);
+const TransactionModal = lazy(() =>
+  import('./components/TransactionModal').then((m) => ({ default: m.TransactionModal }))
+);
+const AccountDetailView = lazy(() =>
+  import('./components/AccountDetailView').then((m) => ({ default: m.AccountDetailView }))
+);
 
 type TabId = 'home' | 'transactions' | 'nero' | 'insights' | 'more';
 
@@ -216,6 +228,11 @@ export function App() {
       )}
 
       <main className="mx-auto max-w-lg px-4 pt-6">
+        <Suspense
+          fallback={
+            <div className="py-12 text-center text-xs text-[#78716C]">Loading...</div>
+          }
+        >
         {activeTab === 'home' && selectedAccountId !== null && accounts.find((a) => a.id === selectedAccountId) ? (
           <AccountDetailView
             account={accounts.find((a) => a.id === selectedAccountId)!}
@@ -279,6 +296,7 @@ export function App() {
             }}
           />
         )}
+        </Suspense>
       </main>
 
       {/* Fixed Bottom Navigation Bar */}
@@ -318,20 +336,22 @@ export function App() {
         </div>
       </nav>
 
-      <TransactionModal
-        isOpen={txModalOpen}
-        onClose={handleBack}
-        accounts={accounts}
-        categories={categories}
-        editingTx={editingTx}
-        onGoToAccounts={() => {
-          applyNav({ tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false });
-          window.history.pushState(
-            { mmNav: { tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false } },
-            ''
-          );
-        }}
-      />
+      <Suspense fallback={null}>
+        <TransactionModal
+          isOpen={txModalOpen}
+          onClose={handleBack}
+          accounts={accounts}
+          categories={categories}
+          editingTx={editingTx}
+          onGoToAccounts={() => {
+            applyNav({ tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false });
+            window.history.pushState(
+              { mmNav: { tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false } },
+              ''
+            );
+          }}
+        />
+      </Suspense>
     </div>
   );
 }

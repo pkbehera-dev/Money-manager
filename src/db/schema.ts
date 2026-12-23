@@ -199,11 +199,7 @@ export async function requestPersistentStorage(): Promise<boolean> {
 
 export const SYSTEM_CATEGORIES: Omit<Category, 'id'>[] = [
   { name: 'Loan & EMI', type: 'Expense', color: '#C2410C', icon: 'card' },
-  { name: 'Bills', type: 'Expense', color: '#3b82f6', icon: 'utilities' },
-  { name: 'Recurring', type: 'Expense', color: '#8b5cf6', icon: 'sparkles' },
   { name: 'Fees', type: 'Expense', color: '#64748b', icon: 'wallet' },
-  { name: 'Investments', type: 'Expense', color: '#1B4332', icon: 'trending' },
-  { name: 'Goals', type: 'Expense', color: '#10b981', icon: 'sparkles' },
   { name: 'Loans', type: 'Income', color: '#15803D', icon: 'trending' },
   { name: 'FD Interest', type: 'Income', color: '#15803D', icon: 'trending' },
 ];
@@ -556,6 +552,9 @@ export async function eraseAllData(): Promise<void> {
         db.investments.clear(),
         db.goals.clear(),
       ]);
+      for (const sysCat of SYSTEM_CATEGORIES) {
+        await db.categories.add(sysCat);
+      }
     }
   );
 }
@@ -886,9 +885,6 @@ export async function loadSampleData(): Promise<void> {
     'rw',
     [db.accounts, db.categories, db.transactions, db.budgets, db.lentBorrowed, db.recurring, db.investments, db.goals],
     async () => {
-      for (const sysCat of SYSTEM_CATEGORIES) {
-        await db.categories.add(sysCat);
-      }
       const salaryCat = await db.categories.add({ name: 'Salary', type: 'Income', color: '#15803D', icon: 'briefcase' });
       const freelanceCat = await db.categories.add({ name: 'Freelance', type: 'Income', color: '#06b6d4', icon: 'sparkles' });
       const groceriesCat = await db.categories.add({ name: 'Groceries', type: 'Expense', color: '#10b981', icon: 'shopping' });
