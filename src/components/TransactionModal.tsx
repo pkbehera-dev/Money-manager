@@ -165,6 +165,32 @@ export function TransactionModal({
     }
 
     if (type === 'Transfer') {
+      if (editingTx && !editingTx.toAccountId) {
+        // Editing a single-account external transfer (Investment / Goal / FD)
+        const fId = fromKey.startsWith('acc:') ? Number(fromKey.slice(4)) : editingTx.accountId;
+        setSaving(true);
+        try {
+          await updateTransactionAtomic(editingTx.id!, {
+            type: 'Transfer',
+            amount: amount.trim(),
+            fee: fee.trim() ? fee.trim() : undefined,
+            accountId: fId,
+            toAccountId: undefined,
+            categoryId: undefined,
+            payee: undefined,
+            date,
+            time: time || undefined,
+            note: note.trim() || editingTx.note,
+          });
+          onClose();
+        } catch (err) {
+          setError(err instanceof Error ? err.message : 'Failed to update transaction.');
+        } finally {
+          setSaving(false);
+        }
+        return;
+      }
+
       if (!fromKey || !toKey) {
         setError('Please select both source and destination.');
         return;

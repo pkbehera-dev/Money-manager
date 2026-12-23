@@ -1,9 +1,23 @@
 import Decimal from 'decimal.js';
-import { db } from '../db/schema';
+import { db, type RecurringFrequency } from '../db/schema';
 import { formatINR, toDecimal } from './currency';
 
 export type AlertTier = 'critical' | 'upcoming' | 'reminder';
 export type AlertActionType = 'pay_emi' | 'update_nav' | 'export_backup' | 'view_budgets' | 'view_accounts';
+
+export interface ManualPayData {
+  kind: 'recurring' | 'sip';
+  recordId: number;
+  name: string;
+  amount: string;
+  defaultAccountId: number;
+  defaultDate: string;
+  txType: 'Income' | 'Expense' | 'Transfer';
+  frequency?: RecurringFrequency;
+  categoryId?: number;
+  toAccountId?: number;
+  note?: string;
+}
 
 export interface SmartAlert {
   id: string;
@@ -12,6 +26,18 @@ export interface SmartAlert {
   detail: string;
   actionLabel?: string;
   actionType?: AlertActionType;
+  manualPay?: ManualPayData;
+}
+
+export function advanceRecurringNextDate(dateStr: string, freq: RecurringFrequency): string {
+  const d = new Date(dateStr + 'T00:00:00');
+  if (Number.isNaN(d.getTime())) return dateStr;
+  if (freq === 'Daily') d.setDate(d.getDate() + 1);
+  else if (freq === 'Weekly') d.setDate(d.getDate() + 7);
+  else if (freq === 'Monthly') d.setMonth(d.getMonth() + 1);
+  else if (freq === 'Quarterly') d.setMonth(d.getMonth() + 3);
+  else if (freq === 'Yearly') d.setFullYear(d.getFullYear() + 1);
+  return d.toISOString().slice(0, 10);
 }
 
 export interface AlertPreferences {
@@ -346,16 +372,16 @@ export async function scanAllAlerts(): Promise<SmartAlert[]> {
     }
   }
 
-  // 4. Recurring reminders (manual mode)
+  // 4. Recurring reminders (manual PAY / Skip in notifications instead of auto-debit)
   const todayZeroMs = new Date(todayStr + 'T00:00:00').getTime();
   for (const r of recurring) {
-    if (r.autoExecute) continue;
     const dueMs = new Date(r.nextDate + 'T00:00:00').getTime();
     const diffDays = Math.round((dueMs - todayZeroMs) / 86400000);
     if (diffDays <= 7) {
+      const isDueNow = diffDays <= 0;
       alerts.push({
         id: `rec-${r.id}-${r.nextDate}`,
-        tier: 'upcoming',
+        tier: isDueNow ? 'critical' : 'upcoming',
         title: `${r.name} (${r.type})`,
         detail:
           diffDays < 0
@@ -363,8 +389,53 @@ export async function scanAllAlerts(): Promise<SmartAlert[]> {
             : diffDays === 0
               ? `${formatINR(r.amount)} • Due today`
               : `${formatINR(r.amount)} • Due in ${diffDays}d (${r.nextDate})`,
+        manualPay:
+          isDueNow && r.id
+            ? {
+                kind: 'recurring',
+                recordId: r.id,
+                name: r.name,
+                amount: r.amount,
+                defaultAccountId: r.accountId,
+                defaultDate: r.nextDate,
+                txType: r.type,
+                frequency: r.frequency,
+                categoryId: r.type === 'Transfer' ? undefined : r.categoryId,
+                toAccountId: r.type === 'Transfer' ? r.toAccountId : undefined,
+                note: r.note ? `${r.name} — ${r.note}` : r.name,
+              }
+            : undefined,
       });
     }
+  }
+
+  // 4b. Due Mutual Fund SIPs (manual PAY / Skip in notifications instead of auto-debit)
+  const todayDayNum = now.getDate();
+  for (const inv of investments) {
+    if (inv.status === 'closed') continue;
+    if (inv.type !== 'Mutual Fund' || !inv.id || !inv.sipDay || !inv.sourceAccountId) continue;
+    if (!toDecimal(inv.monthlySipAmount).greaterThan(0)) continue;
+    if (todayDayNum < inv.sipDay) continue;
+    if (inv.lastAutoSipDate && inv.lastAutoSipDate.startsWith(currentMonth)) continue;
+
+    const sipDueDate = `${currentMonth}-${String(inv.sipDay).padStart(2, '0')}`;
+    const srcAccName = accounts.find((a) => a.id === inv.sourceAccountId)?.name ?? 'Bank';
+    alerts.push({
+      id: `sip-due-${inv.id}-${currentMonth}`,
+      tier: 'upcoming',
+      title: `SIP Due: ${inv.name}`,
+      detail: `${formatINR(inv.monthlySipAmount!)} • From ${srcAccName} • Scheduled ${sipDueDate}`,
+      manualPay: {
+        kind: 'sip',
+        recordId: inv.id,
+        name: inv.name,
+        amount: inv.monthlySipAmount!,
+        defaultAccountId: inv.sourceAccountId,
+        defaultDate: sipDueDate,
+        txType: 'Transfer',
+        note: `SIP: ${inv.name}`,
+      },
+    });
   }
 
   // 5. Hygiene: No transactions in 2+ days & Backup overdue

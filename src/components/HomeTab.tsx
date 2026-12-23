@@ -14,16 +14,27 @@ import {
   X,
 } from 'lucide-react';
 import Decimal from 'decimal.js';
-import { db, loadSampleData, type Account, type Category, type TransactionRecord } from '../db/schema';
-import { formatINR, toDecimal } from '../utils/currency';
+import {
+  addTransactionAtomic,
+  applyAccountDelta,
+  db,
+  loadSampleData,
+  type Account,
+  type Category,
+  type TransactionRecord,
+} from '../db/schema';
+import { addAmount, formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
 import { ConfirmDialog } from './ConfirmDialog';
+import { FormSheet } from './FormSheet';
 import {
+  advanceRecurringNextDate,
   dismissAlert,
   scanAllAlerts,
   snoozeAlert1Day,
   type AlertActionType,
   type AlertTier,
+  type ManualPayData,
   type SmartAlert,
 } from '../utils/alerts';
 
@@ -109,7 +120,73 @@ export function HomeTab({
     privacyMasked ? '₹••••••' : formatINR(val);
   const [alertFilter, setAlertFilter] = useState<'all' | AlertTier>('all');
   const [alerts, setAlerts] = useState<SmartAlert[]>([]);
+  const [payingItem, setPayingItem] = useState<ManualPayData | null>(null);
+  const [payDate, setPayDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [payTime, setPayTime] = useState(() => new Date().toTimeString().slice(0, 5));
+  const [payAccountId, setPayAccountId] = useState<number>(0);
   const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+
+  const handleSkipManualPay = async (item: ManualPayData) => {
+    if (item.kind === 'recurring' && item.frequency) {
+      const nextDate = advanceRecurringNextDate(item.defaultDate, item.frequency);
+      await db.recurring.update(item.recordId, { nextDate });
+    } else if (item.kind === 'sip') {
+      await db.investments.update(item.recordId, {
+        lastAutoSipDate: new Date().toISOString().slice(0, 10),
+        updatedAt: Date.now(),
+      });
+    }
+    void refreshAlerts();
+  };
+
+  const handleConfirmManualPay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payingItem || !payAccountId) return;
+    const amtStr = toDecimal(payingItem.amount).toFixed(2);
+    if (payingItem.kind === 'recurring') {
+      await addTransactionAtomic({
+        type: payingItem.txType,
+        amount: amtStr,
+        categoryId: payingItem.txType === 'Transfer' ? undefined : payingItem.categoryId,
+        accountId: payAccountId,
+        toAccountId: payingItem.txType === 'Transfer' ? payingItem.toAccountId : undefined,
+        payee: payingItem.txType === 'Transfer' ? undefined : payingItem.name,
+        date: payDate,
+        time: payTime || '09:00',
+        note: payingItem.note || payingItem.name,
+      });
+      if (payingItem.frequency) {
+        const nextDate = advanceRecurringNextDate(payingItem.defaultDate, payingItem.frequency);
+        await db.recurring.update(payingItem.recordId, { nextDate });
+      }
+    } else {
+      await db.transaction('rw', [db.investments, db.accounts, db.transactions], async () => {
+        const bankAcc = await db.accounts.get(payAccountId);
+        const inv = await db.investments.get(payingItem.recordId);
+        if (!bankAcc || !inv) return;
+        await db.accounts.update(bankAcc.id!, {
+          balance: applyAccountDelta(bankAcc, toDecimal(amtStr).negated().toFixed(2)),
+        });
+        await db.transactions.add({
+          type: 'Transfer',
+          amount: amtStr,
+          accountId: bankAcc.id!,
+          date: payDate,
+          time: payTime || '09:00',
+          note: payingItem.note || `SIP: ${inv.name}`,
+          createdAt: Date.now(),
+        });
+        await db.investments.update(inv.id!, {
+          investedAmount: addAmount(inv.investedAmount, amtStr),
+          currentValue: addAmount(inv.currentValue, amtStr),
+          lastAutoSipDate: payDate,
+          updatedAt: Date.now(),
+        });
+      });
+    }
+    setPayingItem(null);
+    void refreshAlerts();
+  };
 
   const refreshAlerts = useCallback(async () => {
     const scanned = await scanAllAlerts();
@@ -548,41 +625,68 @@ export function HomeTab({
                     </div>
 
                     <div className="flex items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            dismissAlert(a.id);
-                            void refreshAlerts();
-                          }}
-                          className="px-2.5 py-1 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[11px] font-medium text-[#78716C] hover:text-[#1C1917]"
-                        >
-                          Dismiss
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            snoozeAlert1Day(a.id);
-                            void refreshAlerts();
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[11px] font-medium text-[#78716C] hover:text-[#1C1917]"
-                        >
-                          <Clock size={11} />
-                          Snooze 1d
-                        </button>
-                      </div>
+                      {a.manualPay ? (
+                        <div className="flex items-center justify-end gap-2 w-full">
+                          <button
+                            type="button"
+                            onClick={() => void handleSkipManualPay(a.manualPay!)}
+                            aria-label="Skip payment"
+                            className="min-w-[36px] min-h-[36px] px-2.5 py-1 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[#C2410C] hover:bg-[#FFF7ED] flex items-center justify-center"
+                          >
+                            <X size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPayingItem(a.manualPay!);
+                              setPayDate(a.manualPay!.defaultDate);
+                              setPayTime(new Date().toTimeString().slice(0, 5));
+                              setPayAccountId(a.manualPay!.defaultAccountId);
+                            }}
+                            className="min-h-[36px] px-4 py-1 rounded-lg bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold"
+                          >
+                            PAY
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                dismissAlert(a.id);
+                                void refreshAlerts();
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[11px] font-medium text-[#78716C] hover:text-[#1C1917]"
+                            >
+                              Dismiss
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                snoozeAlert1Day(a.id);
+                                void refreshAlerts();
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] text-[11px] font-medium text-[#78716C] hover:text-[#1C1917]"
+                            >
+                              <Clock size={11} />
+                              Snooze 1d
+                            </button>
+                          </div>
 
-                      {a.actionLabel && a.actionType && onNavigateAlertAction && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowAlerts(false);
-                            onNavigateAlertAction(a.actionType!);
-                          }}
-                          className="px-3 py-1 rounded-lg bg-[#1B4332] text-[#FAF8F5] text-[11px] font-semibold"
-                        >
-                          {a.actionLabel}
-                        </button>
+                          {a.actionLabel && a.actionType && onNavigateAlertAction && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAlerts(false);
+                                onNavigateAlertAction(a.actionType!);
+                              }}
+                              className="px-3 py-1 rounded-lg bg-[#1B4332] text-[#FAF8F5] text-[11px] font-semibold"
+                            >
+                              {a.actionLabel}
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -592,6 +696,72 @@ export function HomeTab({
           </div>
         </div>
       )}
+      <FormSheet
+        isOpen={Boolean(payingItem)}
+        title={payingItem ? `Pay ${payingItem.name}` : 'Confirm Payment'}
+        submitLabel="Confirm Pay"
+        onClose={() => setPayingItem(null)}
+        onSubmit={handleConfirmManualPay}
+      >
+        {payingItem && (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] px-3.5 py-2.5 flex items-center justify-between">
+              <span className="text-xs text-[#78716C]">Amount</span>
+              <span className="text-sm font-bold text-[#1C1917] tabular-nums">
+                {formatINR(payingItem.amount)}
+              </span>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+                Bank / Account
+              </label>
+              <select
+                value={payAccountId}
+                onChange={(e) => setPayAccountId(Number(e.target.value))}
+                required
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              >
+                {accounts
+                  .filter((a) => !a.archived)
+                  .map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({acc.type})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={payDate}
+                  onChange={(e) => setPayDate(e.target.value)}
+                  required
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+                  Time
+                </label>
+                <input
+                  type="time"
+                  value={payTime}
+                  onChange={(e) => setPayTime(e.target.value)}
+                  required
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </FormSheet>
+
       <ConfirmDialog
         isOpen={confirmLoadSample}
         title="Load Sample Data?"

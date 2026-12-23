@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeftRight, BarChart3, ChevronLeft, Home, MoreHorizontal, Sparkles } from 'lucide-react';
-import { db, ensureSystemCategories, processDueInvestments, processDueRecurring, requestPersistentStorage, type TransactionRecord } from './db/schema';
+import { db, ensureSystemCategories, requestPersistentStorage, type TransactionRecord } from './db/schema';
 import { HomeTab } from './components/HomeTab';
 import { TransactionsTab } from './components/TransactionsTab';
 import type { MoreSection } from './components/MoreTab';
@@ -138,9 +138,7 @@ export function App() {
 
   useEffect(() => {
     void requestPersistentStorage();
-    void ensureSystemCategories()
-      .then(() => processDueRecurring())
-      .then(() => processDueInvestments());
+    void ensureSystemCategories();
   }, []);
 
   const accounts = useLiveQuery(() => db.accounts.toArray(), [], []);

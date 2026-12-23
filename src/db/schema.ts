@@ -283,7 +283,18 @@ async function applyTransactionEffect(
     await db.accounts.update(srcAccount.id!, { balance: newBal });
   } else if (tx.type === 'Transfer') {
     if (!tx.toAccountId) {
-      throw new Error('Destination account is required for transfers.');
+      // Single-account external transfer (e.g., Goal / Investment / FD principal).
+      // Reverse or apply only the source account side without failing.
+      const totalOut = addAmount(amount, fee);
+      const isInflow =
+        Boolean(tx.note) &&
+        /withdrawal|principal|refund|return/i.test(tx.note!);
+      const signedDelta = isInflow
+        ? toDecimal(amount).toFixed(2)
+        : toDecimal(totalOut).negated().toFixed(2);
+      const newSrcBal = applyAccountDelta(srcAccount, signedDelta, reverse);
+      await db.accounts.update(srcAccount.id!, { balance: newSrcBal });
+      return;
     }
     if (tx.toAccountId === tx.accountId) {
       throw new Error('Source and destination accounts must be different.');
