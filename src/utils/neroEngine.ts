@@ -337,9 +337,20 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
         investments,
         timeframe: '1M',
       });
+      const currentMonthKey = new Date().toISOString().slice(0, 7);
+      const budgetedCategoryIds = new Set(budgets.map((b) => b.categoryId));
+      const budgetedCurExpense = transactions
+        .filter(
+          (t) =>
+            t.type === 'Expense' &&
+            t.date.startsWith(currentMonthKey) &&
+            t.categoryId !== undefined &&
+            budgetedCategoryIds.has(t.categoryId)
+        )
+        .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
       const totalBudget = budgets.reduce((s, b) => s.plus(toDecimal(b.limit)), new Decimal(0));
       const remBudget = totalBudget.greaterThan(0)
-        ? Decimal.max(0, totalBudget.minus(report.totalPeriodExpense))
+        ? Decimal.max(0, totalBudget.minus(budgetedCurExpense))
         : null;
       const monthlySurplus = Decimal.max(0, report.totalPeriodIncome.minus(report.totalPeriodExpense));
 

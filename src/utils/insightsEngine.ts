@@ -222,9 +222,13 @@ export function computeInsightsReport(params: {
   const projectedExpense = dailyBurn.times(daysInMonth);
   const projectedNet = curMonthIncome.minus(projectedExpense);
   const totalBudgetLimit = budgets.reduce((s, b) => s.plus(toDecimal(b.limit)), new Decimal(0));
+  const budgetedCurExpense = budgets.reduce(
+    (s, b) => s.plus(spentByCatCur.get(b.categoryId) ?? new Decimal(0)),
+    new Decimal(0)
+  );
   const safeDailySpend =
     totalBudgetLimit.greaterThan(0) && daysRemaining > 0
-      ? Decimal.max(0, totalBudgetLimit.minus(curMonthExpense)).div(daysRemaining)
+      ? Decimal.max(0, totalBudgetLimit.minus(budgetedCurExpense)).div(daysRemaining)
       : null;
 
   const lastMonthDailyBurn = lastMonthExpense.greaterThan(0)

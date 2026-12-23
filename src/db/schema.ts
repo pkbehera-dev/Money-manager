@@ -249,6 +249,24 @@ export async function ensureSystemCategories(): Promise<void> {
   return systemCatPromise;
 }
 
+export function isLiabilityAccount(type: AccountType): boolean {
+  return type === 'Credit Card' || type === 'Loan';
+}
+
+function applyAccountDelta(
+  account: Account,
+  signedCashDelta: string,
+  reverse = false
+): string {
+  // signedCashDelta > 0 for inflows (Income / Transfer IN), < 0 for outflows (Expense / Transfer OUT).
+  // For liability accounts (Credit Card / Loan), balance stores Amount Owed, so signs invert:
+  // spending increases owed, repayments/refunds decrease owed.
+  const delta = toDecimal(signedCashDelta);
+  const effect = isLiabilityAccount(account.type) ? delta.negated() : delta;
+  const finalEffect = reverse ? effect.negated() : effect;
+  return toDecimal(account.balance).plus(finalEffect).toFixed(2);
+}
+
 async function applyTransactionEffect(
   tx: Omit<TransactionRecord, 'id' | 'createdAt'>,
   reverse = false
@@ -261,14 +279,10 @@ async function applyTransactionEffect(
   }
 
   if (tx.type === 'Income') {
-    const newBal = reverse
-      ? subtractAmount(srcAccount.balance, amount)
-      : addAmount(srcAccount.balance, amount);
+    const newBal = applyAccountDelta(srcAccount, amount, reverse);
     await db.accounts.update(srcAccount.id!, { balance: newBal });
   } else if (tx.type === 'Expense') {
-    const newBal = reverse
-      ? addAmount(srcAccount.balance, amount)
-      : subtractAmount(srcAccount.balance, amount);
+    const newBal = applyAccountDelta(srcAccount, toDecimal(amount).negated().toFixed(2), reverse);
     await db.accounts.update(srcAccount.id!, { balance: newBal });
   } else if (tx.type === 'Transfer') {
     if (!tx.toAccountId) {
@@ -283,12 +297,8 @@ async function applyTransactionEffect(
     }
 
     const totalOut = addAmount(amount, fee);
-    const newSrcBal = reverse
-      ? addAmount(srcAccount.balance, totalOut)
-      : subtractAmount(srcAccount.balance, totalOut);
-    const newDestBal = reverse
-      ? subtractAmount(destAccount.balance, amount)
-      : addAmount(destAccount.balance, amount);
+    const newSrcBal = applyAccountDelta(srcAccount, toDecimal(totalOut).negated().toFixed(2), reverse);
+    const newDestBal = applyAccountDelta(destAccount, amount, reverse);
 
     await db.accounts.update(srcAccount.id!, { balance: newSrcBal });
     await db.accounts.update(destAccount.id!, { balance: newDestBal });
@@ -504,9 +514,9 @@ export async function payLoanEmiAtomic(params: {
       });
     }
 
-    // Deduct EMI from source bank/other account
+    // Deduct EMI from source account (increases owed if paid via Credit Card)
     await db.accounts.update(fromAcc.id!, {
-      balance: subtractAmount(fromAcc.balance, emiAmt),
+      balance: applyAccountDelta(fromAcc, toDecimal(emiAmt).negated().toFixed(2)),
     });
 
     // Reduce remaining loan balance
@@ -873,7 +883,7 @@ export async function loadSampleData(): Promise<void> {
 
   await db.transaction(
     'rw',
-    [db.accounts, db.categories, db.transactions, db.budgets, db.lentBorrowed, db.recurring, db.investments],
+    [db.accounts, db.categories, db.transactions, db.budgets, db.lentBorrowed, db.recurring, db.investments, db.goals],
     async () => {
       for (const sysCat of SYSTEM_CATEGORIES) {
         await db.categories.add(sysCat);
@@ -986,7 +996,9 @@ export async function loadSampleData(): Promise<void> {
       await db.budgets.bulkAdd([
         { categoryId: groceriesCat, limit: '10000.00', updatedAt: Date.now() },
         { categoryId: diningCat, limit: '8000.00', updatedAt: Date.now() },
-        { categoryId: utilCat, limit: '4000.00', updatedAt: Date.now() },
+        { categoryId: utilCat, limit: '6000.00', updatedAt: Date.now() },
+        { categoryId: rentCat, limit: '25000.00', updatedAt: Date.now() },
+        { categoryId: fuelCat, limit: '5000.00', updatedAt: Date.now() },
       ]);
 
       const staleDate = fmtDate(addDays(now, -35));

@@ -125,25 +125,35 @@ export function HomeTab({
     alertFilter === 'all' ? alerts : alerts.filter((a) => a.tier === alertFilter);
 
   const liquidBalance = accounts
-    .filter((a) => a.type !== 'Loan' && a.type !== 'Credit Card')
+    .filter((a) => !a.archived && a.type !== 'Loan' && a.type !== 'Credit Card')
     .reduce((sum, acc) => sum.plus(toDecimal(acc.balance)), new Decimal(0));
 
-  const investmentsTotal = investments.reduce(
-    (sum, inv) => sum.plus(toDecimal(inv.currentValue)),
-    new Decimal(0)
-  );
+  const investmentsTotal = investments
+    .filter((inv) => inv.status !== 'closed')
+    .reduce((sum, inv) => sum.plus(toDecimal(inv.currentValue)), new Decimal(0));
 
   const loansAndCardsTotal = accounts
-    .filter((a) => a.type === 'Loan' || a.type === 'Credit Card')
+    .filter((a) => !a.archived && (a.type === 'Loan' || a.type === 'Credit Card'))
     .reduce((sum, acc) => sum.plus(toDecimal(acc.balance)), new Decimal(0));
 
   const netWorth = liquidBalance.plus(investmentsTotal).minus(loansAndCardsTotal);
 
   const netCashflow = monthlyIncome.minus(monthlyExpense);
+  const budgetedCategoryIds = new Set(budgets.map((b) => b.categoryId));
+  const budgetedMonthlyExpense = transactions
+    .filter(
+      (t) =>
+        t.type === 'Expense' &&
+        t.date.startsWith(currentMonth) &&
+        t.categoryId !== undefined &&
+        budgetedCategoryIds.has(t.categoryId)
+    )
+    .reduce((sum, t) => sum.plus(toDecimal(t.amount)), new Decimal(0));
   const totalBudgetLimit = budgets.reduce((s, b) => s.plus(toDecimal(b.limit)), new Decimal(0));
-  const budgetUsedPct = totalBudgetLimit.greaterThan(0)
-    ? Math.min(100, monthlyExpense.div(totalBudgetLimit).times(100).toNumber())
+  const rawBudgetUsedPct = totalBudgetLimit.greaterThan(0)
+    ? budgetedMonthlyExpense.div(totalBudgetLimit).times(100).toNumber()
     : 0;
+  const budgetUsedPct = Math.min(100, Math.max(0, rawBudgetUsedPct));
 
   const urgentAlerts = alerts
     .filter((a) => a.tier === 'critical' || a.tier === 'upcoming')
@@ -274,14 +284,14 @@ export function HomeTab({
         >
           <div className="flex items-center justify-between text-[10px] text-[#78716C] tabular-nums">
             <span>Budget Used</span>
-            <span>{totalBudgetLimit.greaterThan(0) ? `${budgetUsedPct.toFixed(0)}%` : '—'}</span>
+            <span>{totalBudgetLimit.greaterThan(0) ? `${rawBudgetUsedPct.toFixed(0)}%` : '—'}</span>
           </div>
           <div className="h-1.5 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
             <div
               className={`h-full rounded-full transition-all ${
-                budgetUsedPct >= 100
+                rawBudgetUsedPct >= 100
                   ? 'bg-[#C2410C]'
-                  : budgetUsedPct >= 80
+                  : rawBudgetUsedPct >= 80
                     ? 'bg-amber-600'
                     : 'bg-[#1B4332]'
               }`}

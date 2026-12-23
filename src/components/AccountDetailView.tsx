@@ -204,6 +204,7 @@ export function AccountDetailView({
               const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
               const destAcc = tx.toAccountId ? accountMap.get(tx.toAccountId) : undefined;
               const srcAcc = accountMap.get(tx.accountId);
+              const isCardPayment = isCard && tx.type === 'Transfer' && tx.toAccountId === account.id;
               return (
                 <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -216,9 +217,11 @@ export function AccountDetailView({
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-[#1C1917] truncate">
-                        {tx.type === 'Transfer'
-                          ? `${srcAcc?.name ?? 'Account'} → ${destAcc?.name ?? 'Account'}`
-                          : cat?.name || tx.note || tx.type}
+                        {isCardPayment
+                          ? `Bill Payment ← ${srcAcc?.name ?? 'Account'}`
+                          : tx.type === 'Transfer'
+                            ? `${srcAcc?.name ?? 'Account'} → ${destAcc?.name ?? 'Account'}`
+                            : cat?.name || tx.note || tx.type}
                       </p>
                       <p className="text-xs text-[#78716C] truncate">
                         {tx.date}
@@ -228,14 +231,14 @@ export function AccountDetailView({
                   </div>
                   <p
                     className={`text-sm font-semibold shrink-0 tabular-nums ${
-                      tx.type === 'Income'
+                      tx.type === 'Income' || isCardPayment
                         ? 'text-[#15803D]'
                         : tx.type === 'Expense'
                           ? 'text-[#C2410C]'
                           : 'text-[#1C1917]'
                     }`}
                   >
-                    {tx.type === 'Income' ? '+' : tx.type === 'Expense' ? '-' : ''}
+                    {tx.type === 'Income' || isCardPayment ? '+' : tx.type === 'Expense' ? '-' : ''}
                     {formatINR(tx.amount)}
                   </p>
                 </div>
