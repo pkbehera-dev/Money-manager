@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Archive,
   ArrowLeft,
@@ -18,6 +19,7 @@ import {
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
+import { getTransferEndpoints } from '../utils/txDisplay';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
@@ -45,8 +47,12 @@ export function AccountDetailView({
   const [editName, setEditName] = useState(account.name);
   const [confirmArchive, setConfirmArchive] = useState(false);
 
+  const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+  const goals = useLiveQuery(() => db.goals.toArray(), [], []);
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
   const categoryMap = new Map(categories.map((c) => [c.id, c]));
+  const invMap = new Map(investments.map((i) => [i.id, i]));
+  const goalMap = new Map(goals.map((g) => [g.id, g]));
 
   const relatedTx = [...transactions]
     .filter((t) => t.accountId === account.id || t.toAccountId === account.id)
@@ -202,9 +208,12 @@ export function AccountDetailView({
           <div className="divide-y divide-[#E8E3DC]">
             {relatedTx.map((tx) => {
               const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
-              const destAcc = tx.toAccountId ? accountMap.get(tx.toAccountId) : undefined;
               const srcAcc = accountMap.get(tx.accountId);
               const isCardPayment = isCard && tx.type === 'Transfer' && tx.toAccountId === account.id;
+              const transferInfo =
+                tx.type === 'Transfer'
+                  ? getTransferEndpoints(tx, accountMap, invMap, goalMap)
+                  : null;
               return (
                 <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -219,8 +228,8 @@ export function AccountDetailView({
                       <p className="text-sm font-medium text-[#1C1917] truncate">
                         {isCardPayment
                           ? `Bill Payment ← ${srcAcc?.name ?? 'Account'}`
-                          : tx.type === 'Transfer'
-                            ? `${srcAcc?.name ?? 'Account'} → ${destAcc?.name ?? 'Account'}`
+                          : transferInfo
+                            ? transferInfo.label
                             : cat?.name || tx.note || tx.type}
                       </p>
                       <p className="text-xs text-[#78716C] truncate">

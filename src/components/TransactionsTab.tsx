@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight, Edit2, Plus, Search, Trash2 } from 'lucide-react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { ArrowLeftRight, Edit2, Plus, Search, Trash2, X } from 'lucide-react';
 import {
+  db,
   deleteTransactionAtomic,
   type Account,
   type Category,
@@ -9,6 +11,7 @@ import {
 } from '../db/schema';
 import { formatINR } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
+import { getTransferEndpoints } from '../utils/txDisplay';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface TransactionsTabProps {
@@ -31,9 +34,15 @@ export function TransactionsTab({
   const [search, setSearch] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [confirmDeleteTx, setConfirmDeleteTx] = useState<TransactionRecord | null>(null);
+  const [detailTx, setDetailTx] = useState<TransactionRecord | null>(null);
+
+  const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+  const goals = useLiveQuery(() => db.goals.toArray(), [], []);
 
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const categoryMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const invMap = useMemo(() => new Map(investments.map((i) => [i.id, i])), [investments]);
+  const goalMap = useMemo(() => new Map(goals.map((g) => [g.id, g])), [goals]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -144,11 +153,18 @@ export function TransactionsTab({
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC]">
           {filtered.map((tx) => {
             const srcAcc = accountMap.get(tx.accountId);
-            const destAcc = tx.toAccountId ? accountMap.get(tx.toAccountId) : undefined;
             const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
+            const transferInfo =
+              tx.type === 'Transfer'
+                ? getTransferEndpoints(tx, accountMap, invMap, goalMap)
+                : null;
 
             return (
-              <div key={tx.id} className="p-3.5 flex items-center justify-between gap-3">
+              <div
+                key={tx.id}
+                onClick={() => setDetailTx(tx)}
+                className="p-3.5 flex items-center justify-between gap-3 cursor-pointer hover:bg-[#FAF8F5] transition"
+              >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center shrink-0">
                     {tx.type === 'Transfer' ? (
@@ -159,63 +175,184 @@ export function TransactionsTab({
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-[#1C1917] truncate">
-                      {tx.type === 'Transfer'
-                        ? `${srcAcc?.name ?? 'Account'} → ${destAcc?.name ?? 'Account'}`
-                        : cat?.name || tx.note || tx.type}
+                      {transferInfo ? transferInfo.label : cat?.name || tx.note || tx.type}
                     </p>
                     <p className="text-xs text-[#78716C] truncate">
-                      {tx.date} • {srcAcc?.name ?? 'Unknown'}
-                      {tx.note && (cat || tx.type === 'Transfer') ? ` • ${tx.note}` : ''}
+                      {tx.date}
+                      {tx.time ? ` • ${tx.time}` : ''}
+                      {tx.type === 'Transfer' ? '' : ` • ${srcAcc?.name ?? 'Unknown'}`}
+                      {tx.note && cat ? ` • ${tx.note}` : ''}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <p
-                    className={`text-sm font-semibold tabular-nums ${
-                      tx.type === 'Income'
-                        ? 'text-[#15803D]'
-                        : tx.type === 'Expense'
-                          ? 'text-[#C2410C]'
-                          : 'text-[#1C1917]'
-                    }`}
-                  >
-                    {tx.type === 'Income' ? '+' : tx.type === 'Expense' ? '-' : ''}
-                    {formatINR(tx.amount)}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => onEditTx(tx)}
-                    aria-label="Edit transaction"
-                    className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
-                  >
-                    <Edit2 size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={deletingId === tx.id}
-                    onClick={() => setConfirmDeleteTx(tx)}
-                    aria-label="Delete transaction"
-                    className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED] disabled:opacity-50"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
+                <p
+                  className={`text-sm font-semibold shrink-0 tabular-nums ${
+                    tx.type === 'Income'
+                      ? 'text-[#15803D]'
+                      : tx.type === 'Expense'
+                        ? 'text-[#C2410C]'
+                        : 'text-[#1C1917]'
+                  }`}
+                >
+                  {tx.type === 'Income' ? '+' : tx.type === 'Expense' ? '-' : ''}
+                  {formatINR(tx.amount)}
+                </p>
               </div>
             );
           })}
         </div>
       )}
 
+      {/* Transaction Details Sheet */}
+      {detailTx && (() => {
+        const srcAcc = accountMap.get(detailTx.accountId);
+        const cat = detailTx.categoryId ? categoryMap.get(detailTx.categoryId) : undefined;
+        const transferInfo =
+          detailTx.type === 'Transfer'
+            ? getTransferEndpoints(detailTx, accountMap, invMap, goalMap)
+            : null;
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#1C1917]/40 backdrop-blur-sm p-0 sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setDetailTx(null);
+            }}
+          >
+            <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] overflow-hidden animate-slide-up pb-[env(safe-area-inset-bottom)]">
+              <div className="flex justify-center pt-2.5 pb-1">
+                <div className="w-10 h-1 rounded-full bg-[#E8E3DC]" />
+              </div>
+              {/* Top bar with Edit & Delete */}
+              <div className="flex items-center justify-between px-4 pb-3 pt-1 border-b border-[#E8E3DC]">
+                <h2 className="text-base font-semibold text-[#1C1917]">Transaction Details</h2>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const txToEdit = detailTx;
+                      setDetailTx(null);
+                      onEditTx(txToEdit);
+                    }}
+                    aria-label="Edit transaction"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#1B4332] hover:bg-[#F4F0EA]"
+                  >
+                    <Edit2 size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingId === detailTx.id}
+                    onClick={() => setConfirmDeleteTx(detailTx)}
+                    aria-label="Delete transaction"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#C2410C] hover:bg-[#FFF7ED] disabled:opacity-50"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTx(null)}
+                    aria-label="Close details"
+                    className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg text-[#78716C] hover:bg-[#F4F0EA]"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-4 space-y-4">
+                <div className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] p-4 text-center space-y-1">
+                  <span
+                    className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                      detailTx.type === 'Income'
+                        ? 'bg-[#ECFDF5] text-[#15803D]'
+                        : detailTx.type === 'Expense'
+                          ? 'bg-[#FFF7ED] text-[#C2410C]'
+                          : 'bg-[#F4F0EA] text-[#1B4332]'
+                    }`}
+                  >
+                    {detailTx.type}
+                  </span>
+                  <p
+                    className={`text-3xl font-bold tabular-nums ${
+                      detailTx.type === 'Income'
+                        ? 'text-[#15803D]'
+                        : detailTx.type === 'Expense'
+                          ? 'text-[#C2410C]'
+                          : 'text-[#1C1917]'
+                    }`}
+                  >
+                    {detailTx.type === 'Income' ? '+' : detailTx.type === 'Expense' ? '-' : ''}
+                    {formatINR(detailTx.amount)}
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] divide-y divide-[#E8E3DC] text-xs">
+                  {transferInfo ? (
+                    <>
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[#78716C]">From</span>
+                        <span className="font-semibold text-[#1C1917] text-right">{transferInfo.from}</span>
+                      </div>
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[#78716C]">To</span>
+                        <span className="font-semibold text-[#1C1917] text-right">{transferInfo.to}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[#78716C]">Category</span>
+                        <span className="font-semibold text-[#1C1917]">{cat?.name || 'Uncategorized'}</span>
+                      </div>
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                        <span className="text-[#78716C]">Account</span>
+                        <span className="font-semibold text-[#1C1917]">{srcAcc?.name ?? 'Unknown'}</span>
+                      </div>
+                    </>
+                  )}
+                  {detailTx.payee && (
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-[#78716C]">
+                        {detailTx.type === 'Income' ? 'Paid from' : 'Paid to'}
+                      </span>
+                      <span className="font-semibold text-[#1C1917]">{detailTx.payee}</span>
+                    </div>
+                  )}
+                  {detailTx.fee && Number(detailTx.fee) > 0 && (
+                    <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span className="text-[#78716C]">Fee</span>
+                      <span className="font-semibold text-[#C2410C] tabular-nums">{formatINR(detailTx.fee)}</span>
+                    </div>
+                  )}
+                  <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-[#78716C]">Date & Time</span>
+                    <span className="font-semibold text-[#1C1917] tabular-nums">
+                      {detailTx.date}{detailTx.time ? ` • ${detailTx.time}` : ''}
+                    </span>
+                  </div>
+                  {detailTx.note && (
+                    <div className="px-3.5 py-2.5 space-y-0.5">
+                      <span className="text-[#78716C] block">Note</span>
+                      <span className="font-medium text-[#1C1917] block break-words">{detailTx.note}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       <ConfirmDialog
         isOpen={Boolean(confirmDeleteTx)}
         title="Delete Transaction?"
-        message={`Are you sure you want to delete this ${confirmDeleteTx?.type.toLowerCase() ?? 'transaction'} of ${confirmDeleteTx ? formatINR(confirmDeleteTx.amount) : ''}? Account balances will be adjusted automatically.`}
+        message={`Are you sure you want to delete this ${confirmDeleteTx?.type.toLowerCase() ?? 'transaction'} of ${confirmDeleteTx ? formatINR(confirmDeleteTx.amount) : ''}? Account and linked investment/goal balances will be adjusted automatically.`}
         onConfirm={async () => {
           if (confirmDeleteTx?.id) {
             await handleDelete(confirmDeleteTx.id);
           }
           setConfirmDeleteTx(null);
+          setDetailTx(null);
         }}
         onCancel={() => setConfirmDeleteTx(null)}
       />

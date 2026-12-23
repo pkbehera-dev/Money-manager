@@ -25,6 +25,7 @@ import {
 } from '../db/schema';
 import { addAmount, formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
+import { getTransferEndpoints } from '../utils/txDisplay';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import {
@@ -125,6 +126,9 @@ export function HomeTab({
   const [payTime, setPayTime] = useState(() => new Date().toTimeString().slice(0, 5));
   const [payAccountId, setPayAccountId] = useState<number>(0);
   const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+  const goals = useLiveQuery(() => db.goals.toArray(), [], []);
+  const invMap = new Map(investments.map((i) => [i.id, i]));
+  const goalMap = new Map(goals.map((g) => [g.id, g]));
 
   const handleSkipManualPay = async (item: ManualPayData) => {
     if (item.kind === 'recurring' && item.frequency) {
@@ -489,8 +493,11 @@ export function HomeTab({
           <div className="divide-y divide-[#E8E3DC]">
             {recentTransactions.map((tx) => {
               const srcAcc = accountMap.get(tx.accountId);
-              const destAcc = tx.toAccountId ? accountMap.get(tx.toAccountId) : undefined;
               const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
+              const transferInfo =
+                tx.type === 'Transfer'
+                  ? getTransferEndpoints(tx, accountMap, invMap, goalMap)
+                  : null;
 
               return (
                 <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
@@ -504,13 +511,15 @@ export function HomeTab({
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-[#1C1917] truncate">
-                        {tx.type === 'Transfer'
-                          ? `${srcAcc?.name ?? 'Account'} → ${destAcc?.name ?? 'Account'}`
-                          : cat?.name || tx.note || tx.type}
+                        {transferInfo ? transferInfo.label : cat?.name || tx.note || tx.type}
                       </p>
                       <p className="text-xs text-[#78716C] truncate">
                         {formatFriendlyDate(tx.date)} •{' '}
-                        {tx.type === 'Transfer' ? 'Account Transfer' : srcAcc?.name ?? 'Unknown'}
+                        {transferInfo
+                          ? transferInfo.isExternal
+                            ? 'Transfer'
+                            : 'Account Transfer'
+                          : srcAcc?.name ?? 'Unknown'}
                         {tx.note && cat ? ` • ${tx.note}` : ''}
                       </p>
                     </div>
