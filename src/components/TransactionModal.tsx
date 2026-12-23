@@ -49,6 +49,7 @@ export function TransactionModal({
   const [time, setTime] = useState(() => new Date().toTimeString().slice(0, 5));
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [duplicateWarning, setDuplicateWarning] = useState('');
   const [saving, setSaving] = useState(false);
 
   const investments = useLiveQuery(() => db.investments.toArray(), [], []);
@@ -57,7 +58,12 @@ export function TransactionModal({
   const activeGoals = goals.filter((g) => g.status !== 'completed');
 
   useEffect(() => {
+    setDuplicateWarning('');
+  }, [type, amount, accountId, toAccountId, categoryId, fromKey, toKey]);
+
+  useEffect(() => {
     if (!isOpen) return;
+    setDuplicateWarning('');
     setError('');
     if (editingTx) {
       setType(editingTx.type);
@@ -309,6 +315,29 @@ export function TransactionModal({
     if (!accountId) {
       setError('Please select an account.');
       return;
+    }
+
+    // Duplicate Transaction Guard (same amount, category, account within 5 minutes)
+    if (!editingTx && !duplicateWarning) {
+      const fiveMinAgo = Date.now() - 5 * 60 * 1000;
+      const amtDec = toDecimal(amount);
+      const dup = await db.transactions
+        .filter(
+          (t) =>
+            t.createdAt >= fiveMinAgo &&
+            t.type === type &&
+            t.accountId === accountId &&
+            t.categoryId === categoryId &&
+            toDecimal(t.amount).equals(amtDec)
+        )
+        .first();
+      if (dup) {
+        const minsAgo = Math.max(1, Math.round((Date.now() - dup.createdAt) / 60000));
+        setDuplicateWarning(
+          `Possible duplicate — a matching ${type.toLowerCase()} of ${formatINR(amount)} was saved ~${minsAgo} min ago. Tap "Save Anyway" to record it again.`
+        );
+        return;
+      }
     }
 
     setSaving(true);
@@ -603,6 +632,12 @@ export function TransactionModal({
               </div>
             </div>
 
+            {duplicateWarning && (
+              <p className="text-xs text-[#B45309] bg-[#FFFBEB] border border-[#B45309]/25 rounded-lg px-3 py-2">
+                {duplicateWarning}
+              </p>
+            )}
+
             {error && (
               <p className="text-xs text-[#C2410C] bg-[#FFF7ED] border border-[#C2410C]/20 rounded-lg px-3 py-2">
                 {error}
@@ -614,7 +649,13 @@ export function TransactionModal({
               disabled={saving}
               className="w-full py-3.5 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 disabled:opacity-50 text-[#FAF8F5] font-semibold text-sm transition"
             >
-              {saving ? 'Saving...' : editingTx ? 'Update Transaction' : 'Save Transaction'}
+              {saving
+                ? 'Saving...'
+                : editingTx
+                  ? 'Update Transaction'
+                  : duplicateWarning
+                    ? 'Save Anyway'
+                    : 'Save Transaction'}
             </button>
           </form>
         )}

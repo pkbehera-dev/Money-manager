@@ -3,6 +3,18 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    const key = 'mm_chunk_reload_at';
+    const last = Number(sessionStorage.getItem(key) || 0);
+    if (Date.now() - last > 10000) {
+      sessionStorage.setItem(key, String(Date.now()));
+      window.location.reload();
+    }
+  });
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let refreshing = false;
   const hadController = Boolean(navigator.serviceWorker.controller);
