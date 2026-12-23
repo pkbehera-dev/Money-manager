@@ -2,13 +2,15 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
 import {
   addTransactionAtomic,
+  applyAccountDelta,
+  isLiabilityAccount,
   updateTransactionAtomic,
   type Account,
   type Category,
   type TransactionRecord,
   type TransactionType,
 } from '../db/schema';
-import { isValidPositiveAmount, toDecimal } from '../utils/currency';
+import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
 import { AmountInput } from './AmountInput';
 
 interface TransactionModalProps {
@@ -314,6 +316,38 @@ export function TransactionModal({
                         </option>
                       ))}
                     </select>
+                    {(() => {
+                      const srcAcc = accounts.find((a) => a.id === accountId);
+                      const destAcc = accounts.find((a) => a.id === toAccountId);
+                      if (!srcAcc || !destAcc || srcAcc.id === destAcc.id) return null;
+                      if (!isLiabilityAccount(srcAcc.type) && !isLiabilityAccount(destAcc.type)) return null;
+                      const amtOk = isValidPositiveAmount(amount);
+                      const amtVal = amtOk ? toDecimal(amount).toFixed(2) : '0.00';
+                      const destIsLiab = isLiabilityAccount(destAcc.type);
+                      const targetAcc = destIsLiab ? destAcc : srcAcc;
+                      const projected = amtOk
+                        ? applyAccountDelta(
+                            targetAcc,
+                            destIsLiab ? amtVal : toDecimal(amtVal).negated().toFixed(2)
+                          )
+                        : null;
+                      return (
+                        <p
+                          className={`mt-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border tabular-nums ${
+                            destIsLiab
+                              ? 'bg-[#ECFDF5] border-[#15803D]/20 text-[#15803D]'
+                              : 'bg-[#FFF7ED] border-[#C2410C]/20 text-[#C2410C]'
+                          }`}
+                        >
+                          {destIsLiab
+                            ? `Repayment: reduces ${targetAcc.name} owed`
+                            : `Transfer out: increases ${targetAcc.name} owed`}
+                          {projected !== null && !editingTx
+                            ? ` (${formatINR(targetAcc.balance)} → ${formatINR(projected)})`
+                            : ''}
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   {/* Optional Fees */}

@@ -79,6 +79,20 @@ interface MoreTabProps {
   onSelectAccount?: (accountId: number) => void;
 }
 
+const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'local';
+const LAST_UPDATED_LABEL = (() => {
+  if (typeof __BUILD_TIME__ === 'undefined' || !__BUILD_TIME__) return 'Unknown';
+  const parsed = new Date(__BUILD_TIME__);
+  if (Number.isNaN(parsed.getTime())) return 'Unknown';
+  return parsed.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+})();
+
 export function MoreTab({
   accounts,
   categories,
@@ -742,17 +756,10 @@ export function MoreTab({
               </>
             )}
           </div>
-          <span className="font-medium tabular-nums">v1.0.0</span>
+          <span className="font-medium tabular-nums">v1.0.0 ({BUILD_COMMIT})</span>
         </div>
         <p className="text-[11px] text-[#78716C] tabular-nums">
-          Last updated:{' '}
-          {new Date().toLocaleString('en-IN', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
+          Last updated: {LAST_UPDATED_LABEL}
         </p>
       </div>
     </div>

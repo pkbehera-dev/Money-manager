@@ -249,11 +249,12 @@ export async function ensureSystemCategories(): Promise<void> {
   return systemCatPromise;
 }
 
-export function isLiabilityAccount(type: AccountType): boolean {
-  return type === 'Credit Card' || type === 'Loan';
+export function isLiabilityAccount(type: AccountType | string): boolean {
+  const normalized = String(type ?? '').trim().toLowerCase();
+  return normalized === 'credit card' || normalized === 'loan';
 }
 
-function applyAccountDelta(
+export function applyAccountDelta(
   account: Account,
   signedCashDelta: string,
   reverse = false
