@@ -91,24 +91,21 @@ export function TransactionsTab({
 
   const filtered = useMemo(() => {
     let q = search.trim();
-    const weekAgoDate = new Date();
-    weekAgoDate.setDate(weekAgoDate.getDate() - 6);
-    const weekAgoStr = `${weekAgoDate.getFullYear()}-${String(weekAgoDate.getMonth() + 1).padStart(2, '0')}-${String(weekAgoDate.getDate()).padStart(2, '0')}`;
-
-    const wantThisWeek = /\bthis week\b/i.test(q);
     const wantUncat = /\buncategorized\b/i.test(q);
     const gtMatch = q.match(/>\s*₹?\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+    const ltMatch = q.match(/<\s*₹?\s*(\d[\d,]*(?:\.\d{1,2})?)/);
     const minAmt = gtMatch ? toDecimal(gtMatch[1].replace(/,/g, '')) : null;
+    const maxAmt = ltMatch ? toDecimal(ltMatch[1].replace(/,/g, '')) : null;
 
-    if (wantThisWeek) q = q.replace(/\bthis week\b/gi, '').trim();
     if (wantUncat) q = q.replace(/\buncategorized\b/gi, '').trim();
     if (gtMatch) q = q.replace(gtMatch[0], '').trim();
+    if (ltMatch) q = q.replace(ltMatch[0], '').trim();
 
     return [...transactions]
       .filter((tx) => {
         if (typeFilter !== 'All' && tx.type !== typeFilter) return false;
-        if (wantThisWeek && tx.date < weekAgoStr) return false;
         if (minAmt && !toDecimal(tx.amount).greaterThan(minAmt)) return false;
+        if (maxAmt && !toDecimal(tx.amount).lessThan(maxAmt)) return false;
         if (wantUncat && (tx.type === 'Transfer' || tx.categoryId !== undefined)) return false;
         if (q) {
           const catName = tx.categoryId ? categoryMap.get(tx.categoryId)?.name ?? '' : '';
@@ -183,7 +180,7 @@ export function TransactionsTab({
             )}
           </div>
           <p className="px-2 text-[11px] text-[#78716C]">
-            Try: &ldquo;this week&rdquo;, &ldquo;upi&rdquo;, &ldquo;&gt;500&rdquo;, &ldquo;uncategorized&rdquo;, or any merchant/note.
+            Search category, payee, account, note, date • Filters: <span className="font-medium text-[#1C1917]">uncategorized</span>, <span className="font-medium text-[#1C1917]">&gt;500</span>, <span className="font-medium text-[#1C1917]">&lt;200</span>
           </p>
         </div>
 

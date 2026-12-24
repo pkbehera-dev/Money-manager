@@ -104,11 +104,25 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
   const bankAccounts = accounts.filter((a) => a.type === 'Bank' || a.type === 'Others' || a.type === 'Cash');
   const previewInv = previewInvId !== null ? investments.find((i) => i.id === previewInvId) ?? null : null;
 
-  const totalInvested = investments.reduce(
-    (s, i) => s.plus(toDecimal(i.investedAmount)),
-    new Decimal(0)
-  );
-  const totalCurrent = investments.reduce(
+  const activeInvestments = investments.filter((i) => i.status !== 'closed');
+
+  const mfTotal = activeInvestments
+    .filter((i) => i.type === 'Mutual Fund')
+    .reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
+  const fdTotal = activeInvestments
+    .filter((i) => i.type === 'FD')
+    .reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
+  const epfTotal = activeInvestments
+    .filter((i) => i.type === 'EPF')
+    .reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
+
+  // Use currentValue as cost basis for EPF so passbook balance never counts as fake profit.
+  const totalInvested = activeInvestments.reduce((s, i) => {
+    const basis =
+      i.type === 'EPF' ? toDecimal(i.currentValue) : toDecimal(i.investedAmount);
+    return s.plus(basis);
+  }, new Decimal(0));
+  const totalCurrent = activeInvestments.reduce(
     (s, i) => s.plus(toDecimal(i.currentValue)),
     new Decimal(0)
   );
@@ -160,11 +174,15 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
     const invName = activeTab === 'EPF' ? name.trim() || 'EPF Account' : name.trim();
     if (!invName) return;
 
-    const invAmt = toDecimal(investedAmount || '0').toFixed(2);
     const curVal =
-      activeTab === 'FD'
+      activeTab === 'EPF'
         ? toDecimal(currentValue || investedAmount || '0').toFixed(2)
         : toDecimal(currentValue || investedAmount || '0').toFixed(2);
+    // EPF stores passbook balance; keep investedAmount equal to balance so it never shows fake gain.
+    const invAmt =
+      activeTab === 'EPF'
+        ? curVal
+        : toDecimal(investedAmount || '0').toFixed(2);
 
     const payload: Omit<InvestmentRecord, 'id' | 'createdAt' | 'updatedAt'> = {
       type: activeTab,
@@ -309,29 +327,52 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                     {formatINR(curDec)}
                   </p>
                   <div className="pt-3 border-t border-[#E8E3DC] grid grid-cols-2 gap-3 text-xs tabular-nums">
-                    <div>
-                      <p className="text-[#78716C]">Invested</p>
-                      <p className="font-semibold text-[#1C1917]">{formatINR(invDec)}</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-[#78716C]">
-                        {previewInv.type === 'FD' ? 'Est. Maturity' : 'Gain / Loss'}
-                      </p>
-                      {previewInv.type === 'FD' ? (
-                        <p className="font-semibold text-[#15803D]">
-                          {previewInv.maturityValue ? formatINR(previewInv.maturityValue) : '—'}
-                        </p>
-                      ) : (
-                        <p
-                          className={`font-semibold ${
-                            gain.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
-                          }`}
-                        >
-                          {gain.isNegative() ? '-' : '+'}
-                          {formatINR(gain.abs())} ({gainPct}%)
-                        </p>
-                      )}
-                    </div>
+                    {previewInv.type === 'EPF' ? (
+                      <>
+                        <div>
+                          <p className="text-[#78716C]">Interest Rate</p>
+                          <p className="font-semibold text-[#1C1917]">
+                            {previewInv.interestRate ?? '8.25'}% p.a.
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[#78716C]">Monthly Contrib</p>
+                          <p className="font-semibold text-[#1B4332]">
+                            {formatINR(
+                              toDecimal(previewInv.monthlyEmployee ?? '0').plus(
+                                toDecimal(previewInv.monthlyEmployer ?? '0')
+                              )
+                            )}
+                          </p>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          <p className="text-[#78716C]">Invested</p>
+                          <p className="font-semibold text-[#1C1917]">{formatINR(invDec)}</p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[#78716C]">
+                            {previewInv.type === 'FD' ? 'Est. Maturity' : 'Gain / Loss'}
+                          </p>
+                          {previewInv.type === 'FD' ? (
+                            <p className="font-semibold text-[#15803D]">
+                              {previewInv.maturityValue ? formatINR(previewInv.maturityValue) : '—'}
+                            </p>
+                          ) : (
+                            <p
+                              className={`font-semibold ${
+                                gain.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
+                              }`}
+                            >
+                              {gain.isNegative() ? '-' : '+'}
+                              {formatINR(gain.abs())} ({gainPct}%)
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
                   </div>
                   {previewInv.type === 'FD' && (
                     <p className="text-[11px] text-[#78716C] tabular-nums">
@@ -464,41 +505,51 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
 
       {/* Portfolio Summary Card */}
       <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
-        <div className="flex items-start justify-between">
+        <div className="flex items-start justify-between gap-2">
           <div>
             <p className="text-xs text-[#78716C]">Current Portfolio Value</p>
             <p className="text-2xl font-bold text-[#1C1917] tabular-nums mt-0.5">
               {formatINR(totalCurrent)}
             </p>
           </div>
-          <span
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold tabular-nums ${
-              overallGain.isNegative()
-                ? 'bg-[#FFF7ED] text-[#C2410C]'
-                : 'bg-[#ECFDF5] text-[#15803D]'
-            }`}
-          >
-            <TrendingUp size={13} />
-            {overallGain.isNegative() ? '-' : '+'}
-            {formatINR(overallGain.abs())} ({overallGainPct}%)
-          </span>
+          {totalInvested.greaterThan(0) && !overallGain.isZero() && (
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold tabular-nums shrink-0 ${
+                overallGain.isNegative()
+                  ? 'bg-[#FFF7ED] text-[#C2410C]'
+                  : 'bg-[#ECFDF5] text-[#15803D]'
+              }`}
+            >
+              <TrendingUp size={13} />
+              {overallGain.isNegative() ? '-' : '+'}
+              {formatINR(overallGain.abs())} ({overallGainPct}%)
+            </span>
+          )}
         </div>
-        <div className="flex items-center justify-between pt-2 border-t border-[#E8E3DC] text-xs">
-          <span className="text-[#78716C]">Total Invested</span>
-          <span className="font-semibold text-[#1C1917] tabular-nums">
-            {formatINR(totalInvested)}
-          </span>
+        <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-[#E8E3DC] text-[11px] tabular-nums">
+          <div>
+            <p className="text-[#78716C]">Mutual Funds</p>
+            <p className="font-semibold text-[#1C1917]">{formatINR(mfTotal)}</p>
+          </div>
+          <div>
+            <p className="text-[#78716C]">FDs</p>
+            <p className="font-semibold text-[#1C1917]">{formatINR(fdTotal)}</p>
+          </div>
+          <div>
+            <p className="text-[#78716C]">EPF</p>
+            <p className="font-semibold text-[#1C1917]">{formatINR(epfTotal)}</p>
+          </div>
         </div>
       </div>
 
       {/* 3 Tabs: Mutual Fund, FD, EPF */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC]">
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC]">
         {(['Mutual Fund', 'FD', 'EPF'] as InvestmentType[]).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => setActiveTab(t)}
-            className={`py-2 rounded-lg text-xs font-semibold transition ${
+            className={`min-h-[36px] py-1.5 rounded-full text-xs font-semibold transition active:scale-[0.98] ${
               activeTab === t
                 ? 'bg-[#FFFFFF] text-[#1B4332] border border-[#E8E3DC]'
                 : 'text-[#78716C] hover:text-[#1C1917]'
@@ -918,19 +969,15 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                 <label className="block text-[11px] font-medium text-[#78716C] mb-1">
                   Balance (EPF Passbook ₹)
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  inputMode="decimal"
-                  placeholder="0.00"
+                <AmountInput
                   value={currentValue}
-                  onChange={(e) => {
-                    setCurrentValue(e.target.value);
-                    if (!investedAmount) setInvestedAmount(e.target.value);
+                  onChange={(val) => {
+                    setCurrentValue(val);
+                    setInvestedAmount(val);
                   }}
+                  placeholder="0.00"
                   required
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none"
                 />
               </div>
               <div>
@@ -965,30 +1012,22 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                 <label className="block text-[11px] font-medium text-[#78716C] mb-1">
                   Your Monthly Contrib (₹)
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  inputMode="decimal"
-                  placeholder="0.00 (0 for LOP)"
+                <AmountInput
                   value={monthlyEmployee}
-                  onChange={(e) => setMonthlyEmployee(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+                  onChange={setMonthlyEmployee}
+                  placeholder="0.00 (0 for LOP)"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none"
                 />
               </div>
               <div>
                 <label className="block text-[11px] font-medium text-[#78716C] mb-1">
                   Employer Monthly (₹)
                 </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  inputMode="decimal"
-                  placeholder="0.00 (0 for LOP)"
+                <AmountInput
                   value={monthlyEmployer}
-                  onChange={(e) => setMonthlyEmployer(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+                  onChange={setMonthlyEmployer}
+                  placeholder="0.00 (0 for LOP)"
+                  className="w-full px-3 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none"
                 />
               </div>
             </div>

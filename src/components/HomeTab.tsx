@@ -29,6 +29,7 @@ import { addAmount, formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
 import { getTransferEndpoints } from '../utils/txDisplay';
 import { parseQuickTransaction } from '../utils/neroEngine';
+import { calculateSafeToday } from '../utils/safeSpend';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import {
@@ -149,6 +150,7 @@ export function HomeTab({
   const [payAccountId, setPayAccountId] = useState<number>(0);
   const investments = useLiveQuery(() => db.investments.toArray(), [], []);
   const goals = useLiveQuery(() => db.goals.toArray(), [], []);
+  const recurring = useLiveQuery(() => db.recurring.toArray(), [], []);
   const invMap = new Map(investments.map((i) => [i.id, i]));
   const goalMap = new Map(goals.map((g) => [g.id, g]));
 
@@ -243,7 +245,6 @@ export function HomeTab({
 
   const netWorth = liquidBalance.plus(investmentsTotal).minus(loansAndCardsTotal);
 
-  const netCashflow = monthlyIncome.minus(monthlyExpense);
   const budgetedCategoryIds = new Set(budgets.map((b) => b.categoryId));
   const budgetedMonthlyExpense = transactions
     .filter(
@@ -258,29 +259,16 @@ export function HomeTab({
   const rawBudgetUsedPct = totalBudgetLimit.greaterThan(0)
     ? budgetedMonthlyExpense.div(totalBudgetLimit).times(100).toNumber()
     : 0;
-  const budgetUsedPct = Math.min(100, Math.max(0, rawBudgetUsedPct));
+  const budgetBarWidth = Math.min(100, Math.max(0, rawBudgetUsedPct));
 
-  // Top spending category this month & safe daily spend
-  const spendByCat = new Map<number, Decimal>();
-  for (const t of transactions) {
-    if (t.type === 'Expense' && t.categoryId && t.date.startsWith(currentMonth)) {
-      spendByCat.set(t.categoryId, (spendByCat.get(t.categoryId) ?? new Decimal(0)).plus(toDecimal(t.amount)));
-    }
-  }
-  let topCatName = '';
-  let topCatAmt = new Decimal(0);
-  for (const [cid, amt] of spendByCat.entries()) {
-    if (amt.greaterThan(topCatAmt)) {
-      topCatAmt = amt;
-      topCatName = categoryMap.get(cid)?.name ?? 'Other';
-    }
-  }
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const remainingDays = Math.max(1, daysInMonth - now.getDate() + 1);
-  const budgetRemaining = Decimal.max(0, totalBudgetLimit.minus(budgetedMonthlyExpense));
-  const safeDailySpend = totalBudgetLimit.greaterThan(0)
-    ? budgetRemaining.div(remainingDays)
-    : null;
+  const safeSpend = calculateSafeToday({
+    accounts,
+    recurring,
+    investments,
+    transactions,
+    privacyMasked,
+    now,
+  });
 
   // Combined Credit Card utilization
   const activeCardsWithLimit = accounts.filter(
@@ -436,7 +424,7 @@ export function HomeTab({
                     goalId: parsed.goalId,
                     externalDir: parsed.externalDir,
                     categoryId: parsed.categoryId,
-                    date: todayStr,
+                    date: parsed.date ?? todayStr,
                     time: new Date().toTimeString().slice(0, 5),
                     note: parsed.note || undefined,
                   });
@@ -516,93 +504,102 @@ export function HomeTab({
         </div>
       </div>
 
-      {/* Monthly Pulse Bar */}
-      <div className="space-y-1.5">
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] px-4 py-3 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[#78716C]">Monthly Pulse</p>
-            <p
-              className={`text-sm font-bold tabular-nums ${
-                netCashflow.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
-              }`}
-            >
-              {privacyMasked
-                ? '₹••••••'
-                : `${netCashflow.isNegative() ? '-' : '+'}${formatINR(netCashflow.abs())}`}
-            </p>
+      {/* Safe Today & Monthly Budget Bar */}
+      <div className="space-y-3">
+        <div className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
+                Safe Today
+              </p>
+              <p
+                className={`text-xl font-bold tabular-nums mt-0.5 ${
+                  safeSpend.shortfall.greaterThan(0) ? 'text-[#C2410C]' : 'text-[#1B4332]'
+                }`}
+              >
+                {maskINR(safeSpend.safeToday)}
+              </p>
+            </div>
+            <div className="text-right tabular-nums shrink-0">
+              <p className="text-xs font-semibold text-[#1C1917]">
+                {safeSpend.daysLeft} day{safeSpend.daysLeft === 1 ? '' : 's'} left
+              </p>
+              <p className="text-[11px] text-[#78716C]">
+                {safeSpend.horizonSource === 'income' ? 'to next income' : 'to month end'}
+              </p>
+            </div>
           </div>
+
+          {safeSpend.insights.length > 0 && (
+            <div className="border-t border-[#E8E3DC] pt-2.5 space-y-1">
+              {safeSpend.insights.map((ins, idx) => (
+                <p
+                  key={idx}
+                  className={`text-[11px] leading-snug flex items-start gap-1.5 ${
+                    ins.tone === 'warn'
+                      ? 'text-[#C2410C]'
+                      : ins.tone === 'good'
+                        ? 'text-[#15803D]'
+                        : 'text-[#78716C]'
+                  }`}
+                >
+                  <span
+                    className={`mt-1.5 h-1.5 w-1.5 rounded-full shrink-0 ${
+                      ins.tone === 'warn'
+                        ? 'bg-[#C2410C]'
+                        : ins.tone === 'good'
+                          ? 'bg-[#15803D]'
+                          : ins.tone === 'info'
+                            ? 'bg-[#1B4332]'
+                            : 'bg-[#A8A29E]'
+                    }`}
+                  />
+                  <span>{ins.text}</span>
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {totalBudgetLimit.greaterThan(0) && (
           <button
             type="button"
             onClick={onGoToBudgets}
-            className="flex-1 max-w-[160px] space-y-1 text-left hover:opacity-80 transition"
+            className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-2 text-left active:scale-[0.98] transition-transform"
           >
-            <div className="flex items-center justify-between text-[10px] text-[#78716C] tabular-nums">
-              <span>Budget Used</span>
-              <span>{totalBudgetLimit.greaterThan(0) ? `${rawBudgetUsedPct.toFixed(0)}%` : '—'}</span>
+            <div className="flex items-center justify-between text-xs tabular-nums">
+              <span className="font-semibold text-[#1C1917]">Monthly Budget</span>
+              <span
+                className={`font-bold ${
+                  rawBudgetUsedPct >= 100
+                    ? 'text-[#C2410C]'
+                    : rawBudgetUsedPct >= 80
+                      ? 'text-[#B45309]'
+                      : 'text-[#1B4332]'
+                }`}
+              >
+                {rawBudgetUsedPct.toFixed(0)}%
+              </span>
             </div>
-            <div className="h-1.5 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
+            <div className="h-2.5 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${
                   rawBudgetUsedPct >= 100
                     ? 'bg-[#C2410C]'
                     : rawBudgetUsedPct >= 80
-                      ? 'bg-amber-600'
+                      ? 'bg-[#B45309]'
                       : 'bg-[#1B4332]'
                 }`}
-                style={{ width: `${budgetUsedPct}%` }}
+                style={{ width: `${budgetBarWidth}%` }}
               />
             </div>
+            <div className="flex items-center justify-between text-[11px] text-[#78716C] tabular-nums">
+              <span>Spent: {maskINR(budgetedMonthlyExpense)}</span>
+              <span>Limit: {maskINR(totalBudgetLimit)}</span>
+            </div>
           </button>
-        </div>
-        {(monthlyIncome.greaterThan(0) || monthlyExpense.greaterThan(0)) && (
-          <p className="px-2 text-[11px] text-[#78716C] flex items-center gap-1.5">
-            <Sparkles size={12} className="text-[#1B4332] shrink-0" />
-            <span>
-              {netCashflow.isNegative()
-                ? 'Spending is ahead of income this month — check Insights to spot top drivers.'
-                : rawBudgetUsedPct >= 80
-                  ? 'Approaching your monthly budget limit — pace daily spends carefully.'
-                  : monthlyIncome.greaterThan(0)
-                    ? `Saving ${netCashflow.div(monthlyIncome).times(100).toFixed(0)}% of your income this month.`
-                    : 'Log income to track your monthly savings rate.'}
-            </span>
-          </p>
         )}
       </div>
-
-      {/* Top Category & Safe Daily Spend */}
-      {(topCatName || safeDailySpend !== null) && (
-        <div
-          className={`grid gap-3 ${
-            topCatName && safeDailySpend !== null ? 'grid-cols-2' : 'grid-cols-1'
-          }`}
-        >
-          {topCatName && (
-            <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3.5 h-full flex flex-col justify-between">
-              <p className="text-[11px] font-medium text-[#78716C]">Top Spend</p>
-              <p className="text-sm font-bold text-[#1C1917] truncate mt-0.5">{topCatName}</p>
-              <p className="text-[11px] text-[#C2410C] font-semibold tabular-nums">
-                {maskINR(topCatAmt)}
-              </p>
-            </div>
-          )}
-          {safeDailySpend !== null && (
-            <button
-              type="button"
-              onClick={onGoToBudgets}
-              className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3.5 h-full flex flex-col justify-between text-left active:scale-[0.98] transition-transform"
-            >
-              <p className="text-[11px] font-medium text-[#78716C]">Safe Daily Spend</p>
-              <p className="text-sm font-bold text-[#1B4332] tabular-nums mt-0.5">
-                {maskINR(safeDailySpend)}/d
-              </p>
-              <p className="text-[11px] text-[#78716C] tabular-nums">
-                {remainingDays} day{remainingDays === 1 ? '' : 's'} left
-              </p>
-            </button>
-          )}
-        </div>
-      )}
 
       {/* Credit Utilization & Goals Snapshot */}
       {(activeCardsWithLimit.length > 0 || activeGoals.length > 0) && (

@@ -3,6 +3,7 @@ import { db, type Account, type Category, type GoalRecord, type InvestmentRecord
 import { scanAllAlerts } from './alerts';
 import { formatINR, toDecimal } from './currency';
 import { computeInsightsReport } from './insightsEngine';
+import { evaluateDecimalExpression } from '../components/CalculatorKeypad';
 
 export interface NeroMetric {
   label: string;
@@ -45,6 +46,7 @@ interface ExtractedSlots {
   amount?: Decimal;
   matchedCategory?: Category;
   matchedAccount?: Account;
+  matchedAccounts: Account[];
   matchedGoal?: GoalRecord;
 }
 
@@ -107,10 +109,19 @@ function extractSlots(
     return q.includes(c.name.toLowerCase()) || words.some((w) => q.includes(w));
   });
 
-  const matchedAccount = accounts.find((a) => {
-    const words = a.name.toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
-    return q.includes(a.name.toLowerCase()) || words.some((w) => q.includes(w));
+  const GENERIC_ACC_WORDS = new Set([
+    'bank', 'banks', 'account', 'accounts', 'card', 'cards',
+    'wallet', 'wallets', 'cash', 'savings', 'saving', 'credit', 'loan', 'loans', 'others',
+  ]);
+  const matchedAccounts = accounts.filter((a) => {
+    const fullName = a.name.toLowerCase();
+    if (q.includes(fullName)) return true;
+    const words = fullName
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !GENERIC_ACC_WORDS.has(w));
+    return words.some((w) => q.includes(w));
   });
+  const matchedAccount = matchedAccounts[0];
 
   const matchedGoal = goals.find((g) => {
     const words = g.name.toLowerCase().split(/\s+/).filter((w) => w.length >= 3);
@@ -125,6 +136,7 @@ function extractSlots(
     amount,
     matchedCategory,
     matchedAccount,
+    matchedAccounts,
     matchedGoal,
   };
 }
@@ -190,7 +202,46 @@ export async function getNeroDailyBriefing(): Promise<NeroDailyBriefing> {
 
 export async function askNero(rawQuery: string): Promise<NeroReply> {
   const q = rawQuery.trim().toLowerCase();
-  const [accounts, categories, transactions, budgets, goals, investments, alerts] =
+
+  // Fast-path 1: Built-in safe decimal.js calculator (e.g., "50+89", "calc 1200*3", "5000 / 4")
+  const mathStripped = q
+    .replace(/^(calc|calculate|what is|what's|=)\s+/i, '')
+    .replace(/[₹,]/g, '')
+    .replace(/\s+/g, '')
+    .replace(/-/g, '−')
+    .replace(/\*/g, '×')
+    .replace(/\//g, '÷');
+  if (/^\d+(?:\.\d+)?(?:[+−×÷]\d+(?:\.\d+)?)+$/.test(mathStripped)) {
+    const result = evaluateDecimalExpression(mathStripped);
+    if (result !== '') {
+      return {
+        title: `${mathStripped} = ${result}`,
+        summary: `Exact calculation using decimal.js: ${formatINR(result)}`,
+        metrics: [{ label: 'Result', value: formatINR(result), tone: 'emerald' }],
+      };
+    }
+  }
+
+  // Fast-path 2: Friendly greetings & sign-offs
+  if (/^(good morning|good afternoon|good evening|good night|hi|hello|hey|yo|namaste)\b/.test(q)) {
+    const hr = new Date().getHours();
+    const salute =
+      hr < 12 ? 'Good morning!' : hr < 17 ? 'Good afternoon!' : hr < 21 ? 'Good evening!' : 'Hello!';
+    return {
+      title: `${salute} I’m NERO AI`,
+      summary: 'Your offline read-only money assistant. Ask me about balances, spending, budgets, loans, investments, or quick math like "50+89".',
+      suggestions: ['Account list', 'Net worth', 'Am I in a good state?', 'Upcoming bills', 'Investments'],
+    };
+  }
+  if (/^(thanks|thank you|thx|bye|goodbye)\b/.test(q)) {
+    return {
+      title: 'Happy to help!',
+      summary: 'Ask anytime about your finances or quick calculations.',
+      suggestions: ['Net worth', 'Account list', 'Upcoming bills'],
+    };
+  }
+
+  const [accounts, categories, transactions, budgets, goals, investments, lentBorrowed, recurring, alerts] =
     await Promise.all([
       db.accounts.toArray(),
       db.categories.toArray(),
@@ -198,6 +249,8 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
       db.budgets.toArray(),
       db.goals.toArray(),
       db.investments.toArray(),
+      db.lentBorrowed.toArray(),
+      db.recurring.toArray(),
       scanAllAlerts(),
     ]);
 
@@ -216,6 +269,9 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     | 'card_30'
     | 'net_worth'
     | 'accounts_list'
+    | 'lent_borrowed'
+    | 'recurring_list'
+    | 'income_expense'
     | 'entity_lookup'
     | 'budgets_goals'
     | 'loans_emi'
@@ -232,6 +288,9 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     card_30: 0,
     net_worth: 0,
     accounts_list: 0,
+    lent_borrowed: 0,
+    recurring_list: 0,
+    income_expense: 0,
     entity_lookup: 0,
     budgets_goals: 0,
     loans_emi: 0,
@@ -266,24 +325,39 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     scores.card_30 += 4;
   }
 
-  if (/\b(net worth|total balance|overall balance|credit card owed|wealth)\b/.test(q)) {
-    scores.net_worth += 4;
+  if (/\b(net\s*worth|networkth|netwrth|total balance|overall balance|credit card owed|wealth|total worth|my worth)\b/.test(q)) {
+    scores.net_worth += 5;
+  }
+
+  if (/\b(lent|lend|borrowed|borrow|owe|owes|who owes|receivable|payable|debt to me|people owe)\b/.test(q)) {
+    scores.lent_borrowed += 5;
+  }
+
+  if (/\b(recurring|subscription|subscriptions|subs|autopay|auto pay|monthly bills)\b/.test(q)) {
+    scores.recurring_list += 5;
   }
 
   if (
-    /\b(account|accounts|bank|banks|balance|balances|wallet|wallets|cash|cards|list accounts|all accounts|my money)\b/.test(q) ||
+    /\b(account|accounts|bank|banks|balance|balances|wallet|wallets|cash|card|cards|credit card|credit cards|debit|list accounts|all accounts|my money)\b/.test(q) ||
     q.includes('how much do i have') ||
     q.includes('how much money')
   ) {
-    scores.accounts_list += 3;
+    scores.accounts_list += 5;
+  }
+
+  if (/\b(income|salary|earned|expense|expenses|spent|spending|cashflow|cash flow)\b/.test(q)) {
+    scores.income_expense += 2;
   }
 
   if (/^(hi|hello|hey|help|yo|namaste)\b/.test(q.trim())) {
     scores.greeting += 4;
   }
 
-  if (slots.matchedAccount || slots.matchedCategory || slots.matchedGoal) {
+  if (slots.matchedAccounts.length > 0 || slots.matchedCategory || slots.matchedGoal) {
     scores.entity_lookup += 4;
+    if (slots.matchedAccounts.length > 0) {
+      scores.entity_lookup += 2;
+    }
   }
 
   if (/\b(budget|budgets|goal|goals)\b/.test(q)) scores.budgets_goals += 2;
@@ -596,6 +670,73 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     };
   }
 
+  if (bestIntent === 'lent_borrowed') {
+    const pendingLent = lentBorrowed.filter((r) => r.type === 'Lent' && !r.settled);
+    const pendingBorrowed = lentBorrowed.filter((r) => r.type === 'Borrowed' && !r.settled);
+    const totalLent = pendingLent.reduce((s, r) => s.plus(toDecimal(r.amount)), new Decimal(0));
+    const totalBorrowed = pendingBorrowed.reduce((s, r) => s.plus(toDecimal(r.amount)), new Decimal(0));
+    if (pendingLent.length === 0 && pendingBorrowed.length === 0) {
+      return {
+        title: 'Lent & Borrowed',
+        summary: 'All settled! You have no pending lent or borrowed records.',
+        suggestions: ['Account list', 'Net worth', 'Upcoming bills'],
+      };
+    }
+    return {
+      title: 'Lent & Borrowed (Pending)',
+      summary: `To receive: ${formatINR(totalLent)} • To pay: ${formatINR(totalBorrowed)}`,
+      metrics: [
+        ...pendingLent.slice(0, 4).map((r) => ({
+          label: `Lent to ${r.person}`,
+          value: formatINR(r.amount),
+          tone: 'emerald' as const,
+        })),
+        ...pendingBorrowed.slice(0, 4).map((r) => ({
+          label: `Borrowed from ${r.person}`,
+          value: formatINR(r.amount),
+          tone: 'terracotta' as const,
+        })),
+      ],
+      suggestions: ['Net worth', 'Account list', 'Health score'],
+    };
+  }
+
+  if (bestIntent === 'recurring_list') {
+    if (recurring.length === 0) {
+      return {
+        title: 'Recurring & Subscriptions',
+        summary: 'No recurring payments or subscriptions set up yet.',
+      };
+    }
+    return {
+      title: `Recurring & Subscriptions (${recurring.length})`,
+      summary: 'Active recurring schedules (manual PAY / Skip in notifications).',
+      metrics: recurring.slice(0, 6).map((r) => ({
+        label: `${r.name} (${r.frequency} • ${r.nextDate})`,
+        value: formatINR(r.amount),
+        tone: r.type === 'Income' ? ('emerald' as const) : ('terracotta' as const),
+      })),
+      suggestions: ['Upcoming bills', 'Net worth'],
+    };
+  }
+
+  if (bestIntent === 'income_expense') {
+    const tfTx = transactions.filter((t) => filterByTimeframe(t.date, slots.timeframe));
+    const inc = tfTx.filter((t) => t.type === 'Income').reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+    const exp = tfTx.filter((t) => t.type === 'Expense').reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+    const net = inc.minus(exp);
+    return {
+      title: `Income & Expense (${slots.timeframeLabel})`,
+      summary: `${tfTx.length} transactions in this period.`,
+      metrics: [
+        { label: 'Income', value: formatINR(inc), tone: 'emerald' },
+        { label: 'Expense', value: formatINR(exp), tone: 'terracotta' },
+        { label: 'Net Cash Flow', value: `${net.isNegative() ? '-' : '+'}${formatINR(net.abs())}`, tone: net.isNegative() ? 'terracotta' : 'emerald' },
+      ],
+      suggestions: ['Compare vs last month', 'Am I in a good state?', 'Budget & Goals'],
+    };
+  }
+
   if (bestIntent === 'net_worth') {
     const liquid = activeAccounts
       .filter((a) => a.type === 'Bank' || a.type === 'Cash' || a.type === 'Others')
@@ -685,18 +826,54 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
   }
 
   // entity_lookup
-  if (slots.matchedAccount) {
-    const acc = slots.matchedAccount;
-    return {
-      title: acc.name,
-      summary: `${acc.type}${acc.last4 ? ` ••${acc.last4}` : ''}`,
-      metrics: [
+  if (slots.matchedAccounts.length > 0) {
+    if (slots.matchedAccounts.length === 1) {
+      const acc = slots.matchedAccounts[0];
+      const metrics: NeroMetric[] = [
         {
-          label: acc.type === 'Credit Card' ? 'Amount Owed' : 'Current Balance',
+          label: acc.type === 'Credit Card' || acc.type === 'Loan' ? 'Amount Owed' : 'Current Balance',
           value: formatINR(acc.balance),
-          tone: acc.type === 'Credit Card' ? 'terracotta' : 'emerald',
+          tone: acc.type === 'Credit Card' || acc.type === 'Loan' ? 'terracotta' : 'emerald',
         },
-      ],
+      ];
+      if (acc.type === 'Credit Card' && acc.cardLimit && toDecimal(acc.cardLimit).greaterThan(0)) {
+        const limit = toDecimal(acc.cardLimit);
+        const owed = toDecimal(acc.balance);
+        const util = owed.div(limit).times(100).toDecimalPlaces(1).toNumber();
+        metrics.push({ label: 'Credit Limit', value: formatINR(limit) });
+        metrics.push({
+          label: 'Utilization',
+          value: `${util}%`,
+          tone: util >= 30 ? 'terracotta' : 'emerald',
+        });
+      }
+      return {
+        title: acc.name,
+        summary: `${acc.type}${acc.last4 ? ` ••${acc.last4}` : ''}`,
+        metrics,
+        suggestions: ['Account list', 'Credit cards', 'Net worth'],
+      };
+    }
+
+    const totalAsset = slots.matchedAccounts
+      .filter((a) => a.type !== 'Credit Card' && a.type !== 'Loan')
+      .reduce((s, a) => s.plus(toDecimal(a.balance)), new Decimal(0));
+    const totalOwed = slots.matchedAccounts
+      .filter((a) => a.type === 'Credit Card' || a.type === 'Loan')
+      .reduce((s, a) => s.plus(toDecimal(a.balance)), new Decimal(0));
+    const summaryParts: string[] = [];
+    if (totalAsset.greaterThan(0)) summaryParts.push(`Balance: ${formatINR(totalAsset)}`);
+    if (totalOwed.greaterThan(0)) summaryParts.push(`Owed: ${formatINR(totalOwed)}`);
+
+    return {
+      title: `Matching Accounts (${slots.matchedAccounts.length})`,
+      summary: summaryParts.length > 0 ? summaryParts.join(' • ') : 'All accounts matching your query.',
+      metrics: slots.matchedAccounts.map((a) => ({
+        label: `${a.name}${a.last4 ? ` ••${a.last4}` : ''} (${a.type})`,
+        value: formatINR(a.balance),
+        tone: a.type === 'Credit Card' || a.type === 'Loan' ? 'terracotta' : 'emerald',
+      })),
+      suggestions: ['Credit cards', 'Account list', 'Net worth'],
     };
   }
 
@@ -736,8 +913,28 @@ export interface ParsedQuickTx {
   goalId?: number;
   externalDir?: 'in' | 'out';
   categoryId?: number;
+  date?: string;
   note: string;
   summary: string;
+}
+
+const QUICK_CATEGORY_ALIASES: Record<string, string[]> = {
+  food: ['food', 'lunch', 'dinner', 'breakfast', 'brunch', 'snack', 'snacks', 'chai', 'tea', 'coffee', 'cafe', 'restaurant', 'swiggy', 'zomato', 'pizza', 'burger', 'biryani', 'grocery', 'groceries', 'milk', 'veg', 'vegetables', 'fruit', 'fruits'],
+  travel: ['travel', 'uber', 'ola', 'rapido', 'cab', 'taxi', 'auto', 'rickshaw', 'metro', 'bus', 'train', 'irctc', 'flight', 'petrol', 'diesel', 'fuel', 'parking', 'toll'],
+  bills: ['bill', 'bills', 'electricity', 'power', 'water', 'gas', 'recharge', 'jio', 'airtel', 'vi', 'wifi', 'broadband', 'internet', 'rent', 'maintenance', 'utility', 'utilities'],
+  shopping: ['shopping', 'amazon', 'flipkart', 'myntra', 'ajio', 'meesho', 'clothes', 'shirt', 'shoes', 'dress', 'mall', 'order'],
+  health: ['health', 'medicine', 'med', 'medical', 'pharmacy', 'doctor', 'hospital', 'clinic', 'checkup', 'test', 'gym'],
+  entertainment: ['movie', 'cinema', 'netflix', 'spotify', 'hotstar', 'prime', 'game', 'gaming', 'party', 'outing', 'concert'],
+  education: ['book', 'books', 'course', 'tuition', 'college', 'school', 'exam', 'fee', 'fees', 'stationery'],
+  salary: ['salary', 'paycheck', 'stipend', 'wage', 'wages'],
+  freelance: ['freelance', 'client', 'project', 'consulting', 'gig'],
+  bonus: ['bonus', 'incentive', 'reward'],
+  refund: ['refund', 'cashback', 'reimburse', 'reimbursement', 'return'],
+  interest: ['interest', 'dividend'],
+};
+
+function toLocalIsoDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function parseQuickTransaction(
@@ -753,16 +950,32 @@ export function parseQuickTransaction(
   const activeAccounts = accounts.filter((a) => !a.archived);
   if (activeAccounts.length === 0) return null;
 
-  const amtMatch = input.match(/[+-]?\s*₹?\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+  // Support amounts like "180", "₹1,250.50", "2.5k", "+50k", "rs 500"
+  const amtMatch = input.match(/[+-]?\s*(?:₹|rs\.?)?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(k)?\b/i);
   if (!amtMatch) return null;
-  const amount = amtMatch[1].replace(/,/g, '');
-  const amtDec = toDecimal(amount);
+  const rawNum = amtMatch[1].replace(/,/g, '');
+  let amtDec = toDecimal(rawNum);
+  if (amtMatch[2]?.toLowerCase() === 'k') {
+    amtDec = amtDec.times(1000);
+  }
   if (!amtDec.isFinite() || amtDec.lessThanOrEqualTo(0)) return null;
 
   const lower = input.toLowerCase();
   const hasPlusPrefix = /^\s*\+/.test(input);
 
-  // Detect transfer phrasing: "2000 hdfc to axis", "transfer 500 sbi -> nifty"
+  // Extract optional date hint (today / yesterday)
+  let parsedDate: string | undefined;
+  let dateLabel = '';
+  if (/\byesterday\b/.test(lower)) {
+    const y = new Date();
+    y.setDate(y.getDate() - 1);
+    parsedDate = toLocalIsoDate(y);
+    dateLabel = ' • Yesterday';
+  } else if (/\btoday\b/.test(lower)) {
+    parsedDate = toLocalIsoDate(new Date());
+  }
+
+  // Detect transfer phrasing: "2000 hdfc to axis", "transfer 500 sbi -> nifty", "1000 sip nifty"
   const isTransfer =
     /\b(transfer|move|send|repay)\b/.test(lower) ||
     /\bto\b/.test(lower) ||
@@ -772,18 +985,74 @@ export function parseQuickTransaction(
   const isIncome =
     !isTransfer &&
     (hasPlusPrefix ||
-      /\b(salary|income|earned|received|credit|credited|bonus|freelance|refund|cashback|dividend|interest)\b/.test(
+      /\b(salary|income|earned|received|credit|credited|bonus|freelance|refund|cashback|dividend|interest|stipend)\b/.test(
         lower
       ));
 
   const findAccountByText = (text: string) => {
     const t = text.toLowerCase();
-    return activeAccounts.find((a) => {
-      const name = a.name.toLowerCase();
-      const firstWord = name.split(/\s+/)[0];
-      return t.includes(name) || (firstWord.length >= 3 && t.includes(firstWord));
+    const nonLoan = activeAccounts.filter((a) => a.type !== 'Loan');
+    const pool = nonLoan.length > 0 ? nonLoan : activeAccounts;
+
+    // 1. Exact full name match
+    const exact = pool.find((a) => t.includes(a.name.toLowerCase()));
+    if (exact) return exact;
+
+    // 2. Specific word match (e.g., "hdfc", "axis", "sbi")
+    const wordMatch = pool.find((a) => {
+      const words = a.name
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !['bank', 'savings', 'saving', 'account', 'card', 'credit'].includes(w));
+      return words.some((w) => t.includes(w));
     });
+    if (wordMatch) return wordMatch;
+
+    // 3. Common payment rail aliases
+    if (/\b(cc|credit\s*card|card)\b/.test(t)) {
+      const card = pool.find((a) => a.type === 'Credit Card');
+      if (card) return card;
+    }
+    if (/\bcash\b/.test(t)) {
+      const cash = pool.find((a) => a.type === 'Cash');
+      if (cash) return cash;
+    }
+    if (/\b(upi|gpay|phonepe|paytm|bank)\b/.test(t)) {
+      const bank = pool.find((a) => a.type === 'Bank');
+      if (bank) return bank;
+    }
+    return undefined;
   };
+
+  const matchCategory = (txType: 'Income' | 'Expense'): Category | undefined => {
+    const typedCats = categories.filter((c) => {
+      if (c.type !== txType) return false;
+      const n = c.name.toLowerCase();
+      return n !== 'goals' && n !== 'investments';
+    });
+
+    // 1. Direct category name or first word match
+    const direct = typedCats.find((c) => {
+      const n = c.name.toLowerCase();
+      const words = n.split(/[\s&]+/).filter((w) => w.length >= 3);
+      return lower.includes(n) || words.some((w) => lower.includes(w));
+    });
+    if (direct) return direct;
+
+    // 2. Keyword alias match
+    for (const [aliasKey, keywords] of Object.entries(QUICK_CATEGORY_ALIASES)) {
+      if (!keywords.some((kw) => new RegExp(`\\b${kw}\\b`).test(lower))) continue;
+      const aliasCat = typedCats.find((c) => c.name.toLowerCase().includes(aliasKey));
+      if (aliasCat) return aliasCat;
+    }
+    return undefined;
+  };
+
+  const cleanNote = input
+    .replace(amtMatch[0], '')
+    .replace(/\b(yesterday|today|via|using|from|on|rs\.?|inr)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
   if (isTransfer) {
     const parts = input.split(/\bto\b|->|→/i);
@@ -821,8 +1090,9 @@ export function parseQuickTransaction(
         accountId: srcAcc.id,
         investmentId: destInv.id,
         externalDir: 'in',
+        date: parsedDate,
         note: `Investment: ${destInv.name}`,
-        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${destInv.name}`,
+        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${destInv.name}${dateLabel}`,
       };
     }
     if (destGoal?.id && srcAcc?.id) {
@@ -832,8 +1102,9 @@ export function parseQuickTransaction(
         accountId: srcAcc.id,
         goalId: destGoal.id,
         externalDir: 'in',
+        date: parsedDate,
         note: `Goal Contribution: ${destGoal.name}`,
-        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${destGoal.name}`,
+        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${destGoal.name}${dateLabel}`,
       };
     }
     const targetAcc =
@@ -847,8 +1118,9 @@ export function parseQuickTransaction(
         amount: amtDec.toFixed(2),
         accountId: srcAcc.id,
         toAccountId: targetAcc.id,
-        note: input.replace(amtMatch[0], '').trim(),
-        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${targetAcc.name}`,
+        date: parsedDate,
+        note: cleanNote,
+        summary: `Transfer ${formatINR(amtDec)} • ${srcAcc.name} → ${targetAcc.name}${dateLabel}`,
       };
     }
   }
@@ -859,22 +1131,15 @@ export function parseQuickTransaction(
     activeAccounts.find((a) => a.type === 'Bank') ??
     activeAccounts[0];
 
-  const matchedCat = categories.find((c) => {
-    if (c.type !== txType) return false;
-    const n = c.name.toLowerCase();
-    if (n === 'goals' || n === 'investments') return false;
-    const fw = n.split(/\s+/)[0];
-    return lower.includes(n) || (fw.length >= 3 && lower.includes(fw));
-  });
-
-  const cleanNote = input.replace(amtMatch[0], '').replace(/\s+/g, ' ').trim();
+  const matchedCat = matchCategory(txType);
 
   return {
     type: txType,
     amount: amtDec.toFixed(2),
     accountId: matchedAcc.id!,
     categoryId: matchedCat?.id,
+    date: parsedDate,
     note: cleanNote,
-    summary: `${txType} ${formatINR(amtDec)}${matchedCat ? ` • ${matchedCat.name}` : ''} • ${matchedAcc.name}`,
+    summary: `${txType} ${formatINR(amtDec)}${matchedCat ? ` • ${matchedCat.name}` : ''} • ${matchedAcc.name}${dateLabel}`,
   };
 }

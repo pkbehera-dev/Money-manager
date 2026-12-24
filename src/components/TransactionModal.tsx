@@ -598,7 +598,11 @@ export function TransactionModal({
                       placeholder={type === 'Expense' ? 'e.g., Swiggy, Amazon' : 'e.g., Employer, Client'}
                       value={payee}
                       onChange={(e) => setPayee(e.target.value)}
-                      onFocus={() => setPayeeFocused(true)}
+                      onFocus={(e) => {
+                        setPayeeFocused(true);
+                        const el = e.currentTarget;
+                        window.setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 180);
+                      }}
                       onBlur={() => window.setTimeout(() => setPayeeFocused(false), 150)}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm focus:outline-none focus:border-[#1B4332]"
                     />

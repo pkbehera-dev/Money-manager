@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { HelpCircle, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Copy, HelpCircle, Send, Sparkles, Trash2 } from 'lucide-react';
 import {
   askNero,
   getNeroDailyBriefing,
@@ -29,24 +29,46 @@ const QUICK_PROMPTS = [
 
 const HELP_GROUPS = [
   {
+    title: 'Balances, Banks & Cards',
+    examples: ['Account list', 'Banks', 'Credit cards', 'HDFC', 'Total net worth'],
+  },
+  {
     title: 'Casual & Health Check',
     examples: ['Am I in a good state?', 'What did I do today?', 'Compare vs last month'],
   },
   {
-    title: 'Superlatives & Spending',
-    examples: ['Highest income', 'Biggest expense last month', 'Recent transfers'],
+    title: 'Spending, Income & Superlatives',
+    examples: ['Highest income', 'Biggest expense last month', 'Recent transfers', 'Income & expense'],
   },
   {
-    title: 'Balances, Budgets & Goals',
-    examples: ['Total net worth', 'Budget & Goals', 'HDFC Savings balance'],
+    title: 'Budgets, Goals, Lent & Recurring',
+    examples: ['Budget & Goals', 'Lent & borrowed', 'Recurring bills'],
   },
   {
-    title: 'Loans, Cards & Investments',
+    title: 'Loans, Investments & Card Utilization',
     examples: ['Loan status', 'Investments', 'How much to pay on card to get under 30%'],
   },
   {
-    title: 'Affordability & Alerts',
-    examples: ['Can I afford ₹2,500?', 'Safe to spend?', 'Upcoming bills'],
+    title: 'Affordability, Alerts & Quick Math',
+    examples: ['Can I afford ₹2,500?', 'Can I afford a laptop?', 'Upcoming bills', '50+89'],
+  },
+];
+
+const QUICK_ADD_GROUPS = [
+  {
+    title: 'Expenses',
+    desc: 'Auto-detects category (food, travel, bills, shopping, health...) & account (upi, card, cash, or bank name).',
+    examples: ['180 lunch upi', '450 uber card', '2.5k groceries hdfc yesterday', '60 chai cash'],
+  },
+  {
+    title: 'Income',
+    desc: 'Use "+" or words like salary, bonus, freelance, refund, cashback, dividend.',
+    examples: ['+50000 salary hdfc', '2500 freelance upi', '300 cashback card'],
+  },
+  {
+    title: 'Transfers, Goals & Investments',
+    desc: 'Use "to" or "->" between accounts, credit cards, goals, or mutual funds.',
+    examples: ['5000 hdfc to axis', '2000 sbi -> nifty', '3k hdfc to vacation'],
   },
 ];
 
@@ -62,6 +84,8 @@ export function NeroAiTab() {
   const [input, setInput] = useState('');
   const [briefing, setBriefing] = useState<NeroDailyBriefing | null>(null);
   const [showHelp, setShowHelp] = useState(false);
+  const [helpTab, setHelpTab] = useState<'chat' | 'quick'>('chat');
+  const [copiedEx, setCopiedEx] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -200,19 +224,30 @@ export function NeroAiTab() {
               </div>
             ) : (
               <div key={m.id} className="flex justify-start">
-                <div className="w-full max-w-[92%] rounded-2xl rounded-bl-sm bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-2.5">
-                  <p className="text-sm font-semibold text-[#1C1917]">{m.reply?.title}</p>
-                  <p className="text-xs text-[#78716C]">{m.reply?.summary}</p>
+                <div className="w-full max-w-[94%] rounded-2xl rounded-bl-sm bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-7 h-7 rounded-xl bg-[#ECFDF5] border border-[#15803D]/20 flex items-center justify-center shrink-0 mt-0.5">
+                      <Sparkles size={14} className="text-[#1B4332]" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[#1C1917] leading-snug">
+                        {m.reply?.title}
+                      </p>
+                      <p className="text-xs text-[#78716C] mt-0.5 leading-relaxed">
+                        {m.reply?.summary}
+                      </p>
+                    </div>
+                  </div>
                   {m.reply?.metrics && m.reply.metrics.length > 0 && (
-                    <div className="divide-y divide-[#E8E3DC] pt-1">
+                    <div className="rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] divide-y divide-[#E8E3DC] px-3">
                       {m.reply.metrics.map((met, idx) => (
                         <div
                           key={idx}
-                          className="py-2 flex items-center justify-between gap-2 text-xs"
+                          className="py-2.5 flex items-center justify-between gap-3 text-xs"
                         >
-                          <span className="text-[#78716C]">{met.label}</span>
+                          <span className="text-[#78716C] truncate">{met.label}</span>
                           <span
-                            className={`font-semibold tabular-nums text-right ${
+                            className={`font-semibold tabular-nums text-right shrink-0 ${
                               met.tone === 'emerald'
                                 ? 'text-[#15803D]'
                                 : met.tone === 'terracotta'
@@ -227,13 +262,13 @@ export function NeroAiTab() {
                     </div>
                   )}
                   {m.reply?.suggestions && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {m.reply.suggestions.map((s) => (
                         <button
                           key={s}
                           type="button"
                           onClick={() => void sendQuery(s)}
-                          className="px-2.5 py-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC] text-[11px] font-medium text-[#1B4332]"
+                          className="px-3 py-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC] text-[11px] font-medium text-[#1B4332] hover:bg-[#ECFDF5] hover:border-[#15803D]/25 active:scale-[0.98] transition"
                         >
                           {s}
                         </button>
@@ -301,34 +336,110 @@ export function NeroAiTab() {
           setShowHelp(false);
         }}
       >
-        <div className="rounded-xl bg-[#ECFDF5] border border-[#15803D]/20 px-3.5 py-2.5 text-xs text-[#15803D]">
-          100% offline &amp; read-only. Tap any example below to run it in chat.
+        {/* Mode Switcher: Chat NERO | Quick Add */}
+        <div className="grid grid-cols-2 p-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC]">
+          <button
+            type="button"
+            onClick={() => setHelpTab('chat')}
+            className={`py-2 rounded-full text-xs font-semibold transition-all ${
+              helpTab === 'chat'
+                ? 'bg-[#1B4332] text-[#FAF8F5]'
+                : 'text-[#78716C] hover:text-[#1C1917]'
+            }`}
+          >
+            Chat NERO
+          </button>
+          <button
+            type="button"
+            onClick={() => setHelpTab('quick')}
+            className={`py-2 rounded-full text-xs font-semibold transition-all ${
+              helpTab === 'quick'
+                ? 'bg-[#1B4332] text-[#FAF8F5]'
+                : 'text-[#78716C] hover:text-[#1C1917]'
+            }`}
+          >
+            Quick Add (Home)
+          </button>
         </div>
-        <div className="space-y-2.5">
-          {HELP_GROUPS.map((grp) => (
-            <div
-              key={grp.title}
-              className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] p-3 space-y-2"
-            >
-              <p className="text-xs font-semibold text-[#1C1917]">{grp.title}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {grp.examples.map((ex) => (
-                  <button
-                    key={ex}
-                    type="button"
-                    onClick={() => {
-                      setShowHelp(false);
-                      void sendQuery(ex);
-                    }}
-                    className="px-3 py-1.5 rounded-full bg-[#FFFFFF] border border-[#E8E3DC] text-xs font-medium text-[#1B4332] hover:bg-[#F4F0EA] active:scale-[0.98] transition-transform"
-                  >
-                    {ex}
-                  </button>
-                ))}
-              </div>
+
+        {helpTab === 'chat' ? (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-[#ECFDF5] border border-[#15803D]/20 px-3.5 py-2.5 text-xs text-[#15803D]">
+              100% offline &amp; read-only. Tap any example below to run it immediately in chat.
             </div>
-          ))}
-        </div>
+            <div className="space-y-2.5">
+              {HELP_GROUPS.map((grp) => (
+                <div
+                  key={grp.title}
+                  className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] p-3 space-y-2"
+                >
+                  <p className="text-xs font-semibold text-[#1C1917]">{grp.title}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {grp.examples.map((ex) => (
+                      <button
+                        key={ex}
+                        type="button"
+                        onClick={() => {
+                          setShowHelp(false);
+                          void sendQuery(ex);
+                        }}
+                        className="px-3 py-1.5 rounded-full bg-[#FFFFFF] border border-[#E8E3DC] text-xs font-medium text-[#1B4332] hover:bg-[#F4F0EA] active:scale-[0.98] transition-transform"
+                      >
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <div className="rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] px-3.5 py-2.5 text-xs text-[#1C1917] leading-relaxed">
+              Use the <span className="font-semibold text-[#1B4332]">Quick Add bar on Home</span> to log transactions in one line. Supports <span className="font-semibold">k</span> shorthand (<span className="tabular-nums">2.5k</span>), <span className="font-semibold">yesterday</span>, smart categories, and account aliases (<span className="font-semibold">upi, card, cash</span>).
+            </div>
+            <div className="space-y-2.5">
+              {QUICK_ADD_GROUPS.map((grp) => (
+                <div
+                  key={grp.title}
+                  className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] p-3 space-y-2"
+                >
+                  <div>
+                    <p className="text-xs font-semibold text-[#1C1917]">{grp.title}</p>
+                    <p className="text-[11px] text-[#78716C] mt-0.5 leading-snug">{grp.desc}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {grp.examples.map((ex) => {
+                      const isCopied = copiedEx === ex;
+                      return (
+                        <button
+                          key={ex}
+                          type="button"
+                          onClick={() => {
+                            try {
+                              void navigator.clipboard?.writeText(ex);
+                            } catch {
+                              // ignore
+                            }
+                            setCopiedEx(ex);
+                            window.setTimeout(() => setCopiedEx(null), 1500);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFFFFF] border border-[#E8E3DC] text-xs font-medium text-[#1B4332] hover:bg-[#ECFDF5] active:scale-[0.98] transition-transform"
+                        >
+                          <span>{ex}</span>
+                          {isCopied ? <Check size={12} /> : <Copy size={11} className="opacity-60" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-[#78716C] px-1">
+              Tip: Tap any Quick Add chip to copy it, then paste into the Home Quick Add bar.
+            </p>
+          </div>
+        )}
       </FormSheet>
     </div>
   );
