@@ -76,7 +76,6 @@ export function TransactionsTab({
   onEditTx,
 }: TransactionsTabProps) {
   const [typeFilter, setTypeFilter] = useState<'All' | TransactionType>('All');
-  const [accountFilter, setAccountFilter] = useState<number>(0);
   const [search, setSearch] = useState('');
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [confirmDeleteTx, setConfirmDeleteTx] = useState<TransactionRecord | null>(null);
@@ -108,13 +107,6 @@ export function TransactionsTab({
     return [...transactions]
       .filter((tx) => {
         if (typeFilter !== 'All' && tx.type !== typeFilter) return false;
-        if (
-          accountFilter !== 0 &&
-          tx.accountId !== accountFilter &&
-          tx.toAccountId !== accountFilter
-        ) {
-          return false;
-        }
         if (wantThisWeek && tx.date < weekAgoStr) return false;
         if (minAmt && !toDecimal(tx.amount).greaterThan(minAmt)) return false;
         if (wantUncat && (tx.type === 'Transfer' || tx.categoryId !== undefined)) return false;
@@ -133,7 +125,7 @@ export function TransactionsTab({
         return true;
       })
       .sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.createdAt - a.createdAt));
-  }, [transactions, typeFilter, accountFilter, search, categoryMap, accountMap, invMap, goalMap]);
+  }, [transactions, typeFilter, search, categoryMap, accountMap, invMap, goalMap]);
 
   const handleDelete = async (id: number) => {
     setDeletingId(id);
@@ -195,36 +187,25 @@ export function TransactionsTab({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC]">
           {(['All', 'Expense', 'Income', 'Transfer'] as const).map((t) => (
             <button
               key={t}
               type="button"
               onClick={() => setTypeFilter(t)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition ${
+              className={`min-h-[36px] py-1.5 rounded-full text-xs font-semibold transition active:scale-[0.98] ${
                 typeFilter === t
-                  ? 'bg-[#1B4332] text-[#FAF8F5] border border-[#1B4332]'
-                  : 'bg-[#FFFFFF] text-[#78716C] border border-[#E8E3DC] hover:text-[#1C1917]'
+                  ? t === 'Expense'
+                    ? 'bg-[#FFFFFF] text-[#C2410C] border border-[#E8E3DC]'
+                    : t === 'Income'
+                      ? 'bg-[#FFFFFF] text-[#15803D] border border-[#E8E3DC]'
+                      : 'bg-[#FFFFFF] text-[#1B4332] border border-[#E8E3DC]'
+                  : 'text-[#78716C] hover:text-[#1C1917]'
               }`}
             >
               {t}
             </button>
           ))}
-
-          {accounts.length > 0 && (
-            <select
-              value={accountFilter}
-              onChange={(e) => setAccountFilter(Number(e.target.value))}
-              className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#FFFFFF] text-[#1C1917] border border-[#E8E3DC] focus:outline-none focus:border-[#1B4332]"
-            >
-              <option value={0}>All Accounts</option>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                </option>
-              ))}
-            </select>
-          )}
         </div>
       </div>
 
