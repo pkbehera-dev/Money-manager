@@ -13,6 +13,7 @@ import {
   type InvestmentType,
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
+import { getIsoDateInfo, getNextMonthlyDateInfo } from '../utils/cardDates';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
@@ -531,17 +532,50 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-[#1C1917] truncate">{inv.name}</p>
                   {inv.type === 'Mutual Fund' && (
-                    <p className="text-xs text-[#78716C] tabular-nums">
-                      {inv.mfMode}
-                      {inv.categoryTag ? ` • ${inv.categoryTag}` : ''} • Invested:{' '}
-                      {formatINR(inv.investedAmount)}
-                    </p>
+                    <div className="space-y-1">
+                      <p className="text-xs text-[#78716C] tabular-nums">
+                        {inv.mfMode}
+                        {inv.categoryTag ? ` • ${inv.categoryTag}` : ''} • Invested:{' '}
+                        {formatINR(inv.investedAmount)}
+                      </p>
+                      {inv.mfMode === 'SIP' && inv.sipDay && (() => {
+                        const sip = getNextMonthlyDateInfo(inv.sipDay);
+                        const urgent = sip.daysLeft <= 5;
+                        return (
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md border text-[10px] tabular-nums ${
+                              urgent
+                                ? 'bg-[#C2410C] border-[#C2410C] text-[#FAF8F5] font-bold'
+                                : 'bg-[#ECFDF5] border-[#15803D]/25 text-[#15803D] font-semibold'
+                            }`}
+                          >
+                            SIP: {sip.label} • {sip.countdown}
+                          </span>
+                        );
+                      })()}
+                    </div>
                   )}
                   {inv.type === 'FD' && (
-                    <p className="text-xs text-[#78716C] tabular-nums">
-                      {inv.interestRate}% • Matures {inv.maturityDate} (
-                      {inv.maturityValue ? formatINR(inv.maturityValue) : '—'})
-                    </p>
+                    <div className="space-y-1">
+                      <p className="text-xs text-[#78716C] tabular-nums">
+                        {inv.interestRate}% • Est. {inv.maturityValue ? formatINR(inv.maturityValue) : '—'}
+                      </p>
+                      {inv.maturityDate && (() => {
+                        const mat = getIsoDateInfo(inv.maturityDate);
+                        const soon = mat.daysLeft <= 15;
+                        return (
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-md border text-[10px] tabular-nums ${
+                              soon
+                                ? 'bg-[#C2410C] border-[#C2410C] text-[#FAF8F5] font-bold'
+                                : 'bg-[#F4F0EA] border-[#E8E3DC] text-[#1C1917] font-medium'
+                            }`}
+                          >
+                            Matures: {mat.label} • {mat.countdown}
+                          </span>
+                        );
+                      })()}
+                    </div>
                   )}
                   {inv.type === 'EPF' && (
                     <p className="text-xs text-[#78716C] tabular-nums">

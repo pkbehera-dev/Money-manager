@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeftRight, Edit2, Plus, Search, Trash2, X } from 'lucide-react';
 import {
+  addTransactionAtomic,
   db,
   deleteTransactionAtomic,
   type Account,
@@ -9,10 +10,55 @@ import {
   type TransactionRecord,
   type TransactionType,
 } from '../db/schema';
-import { formatINR } from '../utils/currency';
+import { formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
 import { getTransferEndpoints } from '../utils/txDisplay';
 import { ConfirmDialog } from './ConfirmDialog';
+import { showUndoToast } from './UndoToast';
+
+function withinOneEdit(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a === b) return true;
+  let i = 0;
+  let j = 0;
+  let edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+    } else {
+      edits++;
+      if (edits > 1) return false;
+      if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else {
+        i++;
+        j++;
+      }
+    }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+}
+
+function fuzzyMatches(query: string, text: string): boolean {
+  const tokens = query
+    .toLowerCase()
+    .replace(/,/g, '')
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  const target = text.toLowerCase().replace(/,/g, '');
+  const words = target.split(/[^a-z0-9.]+/).filter(Boolean);
+
+  return tokens.every((tok) => {
+    if (target.includes(tok)) return true;
+    // Allow 1-character typo tolerance per individual word (length >= 4) only.
+    if (tok.length >= 4) {
+      return words.some((w) => w.length >= 4 && withinOneEdit(tok, w));
+    }
+    return false;
+  });
+}
 
 interface TransactionsTabProps {
   accounts: Account[];
@@ -45,7 +91,20 @@ export function TransactionsTab({
   const goalMap = useMemo(() => new Map(goals.map((g) => [g.id, g])), [goals]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    let q = search.trim();
+    const weekAgoDate = new Date();
+    weekAgoDate.setDate(weekAgoDate.getDate() - 6);
+    const weekAgoStr = `${weekAgoDate.getFullYear()}-${String(weekAgoDate.getMonth() + 1).padStart(2, '0')}-${String(weekAgoDate.getDate()).padStart(2, '0')}`;
+
+    const wantThisWeek = /\bthis week\b/i.test(q);
+    const wantUncat = /\buncategorized\b/i.test(q);
+    const gtMatch = q.match(/>\s*₹?\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+    const minAmt = gtMatch ? toDecimal(gtMatch[1].replace(/,/g, '')) : null;
+
+    if (wantThisWeek) q = q.replace(/\bthis week\b/gi, '').trim();
+    if (wantUncat) q = q.replace(/\buncategorized\b/gi, '').trim();
+    if (gtMatch) q = q.replace(gtMatch[0], '').trim();
+
     return [...transactions]
       .filter((tx) => {
         if (typeFilter !== 'All' && tx.type !== typeFilter) return false;
@@ -56,23 +115,38 @@ export function TransactionsTab({
         ) {
           return false;
         }
+        if (wantThisWeek && tx.date < weekAgoStr) return false;
+        if (minAmt && !toDecimal(tx.amount).greaterThan(minAmt)) return false;
+        if (wantUncat && (tx.type === 'Transfer' || tx.categoryId !== undefined)) return false;
         if (q) {
-          const catName = tx.categoryId ? categoryMap.get(tx.categoryId)?.name.toLowerCase() ?? '' : '';
-          const accName = accountMap.get(tx.accountId)?.name.toLowerCase() ?? '';
-          const note = tx.note?.toLowerCase() ?? '';
-          if (!catName.includes(q) && !accName.includes(q) && !note.includes(q)) {
+          const catName = tx.categoryId ? categoryMap.get(tx.categoryId)?.name ?? '' : '';
+          const accName = accountMap.get(tx.accountId)?.name ?? '';
+          const destLabel =
+            tx.type === 'Transfer'
+              ? getTransferEndpoints(tx, accountMap, invMap, goalMap).label
+              : '';
+          const searchable = `${catName} ${accName} ${destLabel} ${tx.payee ?? ''} ${tx.note ?? ''} ${tx.amount} ${tx.date}`;
+          if (!fuzzyMatches(q, searchable)) {
             return false;
           }
         }
         return true;
       })
       .sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.createdAt - a.createdAt));
-  }, [transactions, typeFilter, accountFilter, search, categoryMap, accountMap]);
+  }, [transactions, typeFilter, accountFilter, search, categoryMap, accountMap, invMap, goalMap]);
 
   const handleDelete = async (id: number) => {
     setDeletingId(id);
     try {
+      const snapshot = await db.transactions.get(id);
       await deleteTransactionAtomic(id);
+      if (snapshot) {
+        const { id: _id, createdAt: _createdAt, ...restoreData } = snapshot;
+        showUndoToast(
+          `Deleted ${snapshot.type.toLowerCase()} ${formatINR(snapshot.amount)}`,
+          () => addTransactionAtomic(restoreData).then(() => undefined)
+        );
+      }
     } finally {
       setDeletingId(null);
     }
@@ -95,18 +169,33 @@ export function TransactionsTab({
 
       {/* Filters */}
       <div className="space-y-2.5">
-        <div className="relative">
-          <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#78716C]" />
-          <input
-            type="text"
-            placeholder="Search by note, category, or account..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-[#FFFFFF] border border-[#E8E3DC] text-sm text-[#1C1917] placeholder:text-[#78716C] focus:outline-none focus:border-[#1B4332]"
-          />
+        <div className="space-y-1">
+          <div className="relative">
+            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#78716C]" />
+            <input
+              type="text"
+              placeholder="Search notes, merchants, or amounts..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-[#FFFFFF] border border-[#E8E3DC] text-sm text-[#1C1917] placeholder:text-[#78716C] focus:outline-none focus:border-[#1B4332]"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-[#78716C] hover:text-[#1C1917]"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          <p className="px-2 text-[11px] text-[#78716C]">
+            Try: &ldquo;this week&rdquo;, &ldquo;upi&rdquo;, &ldquo;&gt;500&rdquo;, &ldquo;uncategorized&rdquo;, or any merchant/note.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {(['All', 'Expense', 'Income', 'Transfer'] as const).map((t) => (
             <button
               key={t}
@@ -175,14 +264,18 @@ export function TransactionsTab({
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-[#1C1917] truncate">
-                      {transferInfo ? transferInfo.label : cat?.name || tx.note || tx.type}
+                      {transferInfo ? transferInfo.label : cat?.name || tx.payee || tx.type}
                     </p>
                     <p className="text-xs text-[#78716C] truncate">
                       {tx.date}
                       {tx.time ? ` • ${tx.time}` : ''}
                       {tx.type === 'Transfer' ? '' : ` • ${srcAcc?.name ?? 'Unknown'}`}
-                      {tx.note && cat ? ` • ${tx.note}` : ''}
                     </p>
+                    {tx.note && (
+                      <p className="text-[11px] text-[#78716C]/90 truncate mt-0.5">
+                        {tx.note}
+                      </p>
+                    )}
                   </div>
                 </div>
 

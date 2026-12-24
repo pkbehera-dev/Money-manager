@@ -9,6 +9,7 @@ import {
   type AccountType,
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
+import { getNextMonthlyDateInfo } from '../utils/cardDates';
 import { compressIconFromUrl } from '../utils/iconCompress';
 import { calculateLoanSummary } from '../utils/loan';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -19,21 +20,6 @@ interface AccountsCardsViewProps {
   accounts: Account[];
   onBack: () => void;
   onSelectAccount?: (accountId: number) => void;
-}
-
-function formatOrdinalDay(day: number): string {
-  const mod100 = day % 100;
-  if (mod100 >= 11 && mod100 <= 13) return `${day}th`;
-  switch (day % 10) {
-    case 1:
-      return `${day}st`;
-    case 2:
-      return `${day}nd`;
-    case 3:
-      return `${day}rd`;
-    default:
-      return `${day}th`;
-  }
 }
 
 export function AccountsCardsView({ accounts, onBack, onSelectAccount }: AccountsCardsViewProps) {
@@ -233,16 +219,29 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
                   </p>
                   {(acc.statementDay || acc.dueDate) && (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {acc.statementDay && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#F4F0EA] border border-[#E8E3DC] text-[10px] font-medium text-[#1C1917] tabular-nums">
-                          Statement: {formatOrdinalDay(acc.statementDay)}
-                        </span>
-                      )}
-                      {acc.dueDate && (
-                        <span className="px-2 py-0.5 rounded-md bg-[#FFF7ED] border border-[#C2410C]/20 text-[10px] font-medium text-[#C2410C] tabular-nums">
-                          Due: {formatOrdinalDay(acc.dueDate)}
-                        </span>
-                      )}
+                      {acc.statementDay && (() => {
+                        const stmt = getNextMonthlyDateInfo(acc.statementDay);
+                        return (
+                          <span className="px-2 py-0.5 rounded-md bg-[#F4F0EA] border border-[#E8E3DC] text-[10px] font-medium text-[#1C1917] tabular-nums">
+                            Stmt: {stmt.label}
+                          </span>
+                        );
+                      })()}
+                      {acc.dueDate && (() => {
+                        const due = getNextMonthlyDateInfo(acc.dueDate);
+                        const urgent = due.daysLeft <= 5;
+                        return (
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[10px] tabular-nums ${
+                              urgent
+                                ? 'bg-[#C2410C] border-[#C2410C] text-[#FAF8F5] font-bold'
+                                : 'bg-[#FFF7ED] border-[#C2410C]/25 text-[#C2410C] font-semibold'
+                            }`}
+                          >
+                            Due: {due.label} • {due.countdown}
+                          </span>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

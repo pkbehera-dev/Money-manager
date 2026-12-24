@@ -18,6 +18,7 @@ import {
   type TransactionRecord,
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
+import { getNextMonthlyDateInfo } from '../utils/cardDates';
 import { CategoryIcon } from '../utils/icons';
 import { getTransferEndpoints } from '../utils/txDisplay';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -146,17 +147,30 @@ export function AccountDetailView({
           )}
 
           {(account.statementDay || account.dueDate) && (
-            <div className="flex flex-wrap gap-2 pt-1 text-[11px] text-[#FAF8F5]/80">
-              {account.statementDay && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#FAF8F5]/10">
-                  Statement: {account.statementDay}th
-                </span>
-              )}
-              {account.dueDate && (
-                <span className="px-2.5 py-0.5 rounded-full bg-[#FAF8F5]/10">
-                  Due: {account.dueDate}th
-                </span>
-              )}
+            <div className="flex flex-wrap gap-2 pt-1 text-[11px] tabular-nums">
+              {account.statementDay && (() => {
+                const stmt = getNextMonthlyDateInfo(account.statementDay);
+                return (
+                  <span className="px-2.5 py-1 rounded-full bg-[#FAF8F5]/10 text-[#FAF8F5]/85">
+                    Stmt: {stmt.label}
+                  </span>
+                );
+              })()}
+              {account.dueDate && (() => {
+                const due = getNextMonthlyDateInfo(account.dueDate);
+                const urgent = due.daysLeft <= 5;
+                return (
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-semibold ${
+                      urgent
+                        ? 'bg-[#C2410C] text-[#FAF8F5]'
+                        : 'bg-[#FB923C]/20 text-[#FED7AA]'
+                    }`}
+                  >
+                    Due: {due.label} • {due.countdown}
+                  </span>
+                );
+              })()}
             </div>
           )}
         </div>

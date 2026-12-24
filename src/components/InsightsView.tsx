@@ -95,46 +95,58 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
       </div>
 
       {/* Hero Metric Card: Savings Rate & Net Cash Flow */}
-      <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-4">
-        <div>
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
-            Net Cash Flow
-          </p>
-          <p
-            className={`mt-0.5 text-2xl font-bold tabular-nums ${
-              report.netCashflow.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
-            }`}
-          >
-            {report.netCashflow.isNegative() ? '-' : '+'}
-            {formatINR(report.netCashflow.abs())}
-          </p>
-          {report.netCashflowDeltaPct !== null && (
+      <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
+              Net Cash Flow
+            </p>
             <p
-              className={`text-[11px] font-medium mt-0.5 tabular-nums ${
-                report.netCashflowDeltaPct >= 0 ? 'text-[#15803D]' : 'text-[#C2410C]'
+              className={`mt-0.5 text-2xl font-bold tabular-nums ${
+                report.netCashflow.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
               }`}
             >
-              {report.netCashflowDeltaPct >= 0 ? '↑' : '↓'}{' '}
-              {Math.abs(report.netCashflowDeltaPct).toFixed(0)}% vs. last period
+              {report.netCashflow.isNegative() ? '-' : '+'}
+              {formatINR(report.netCashflow.abs())}
             </p>
-          )}
+            {report.netCashflowDeltaPct !== null && (
+              <p
+                className={`text-[11px] font-medium mt-0.5 tabular-nums ${
+                  report.netCashflowDeltaPct >= 0 ? 'text-[#15803D]' : 'text-[#C2410C]'
+                }`}
+              >
+                {report.netCashflowDeltaPct >= 0 ? '↑' : '↓'}{' '}
+                {Math.abs(report.netCashflowDeltaPct).toFixed(0)}% vs. last period
+              </p>
+            )}
+          </div>
+          <div className="text-right shrink-0">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
+              Savings Rate
+            </p>
+            <p
+              className={`mt-0.5 text-2xl font-bold tabular-nums ${
+                report.savingsRatePct >= 20
+                  ? 'text-[#1B4332]'
+                  : report.savingsRatePct >= 0
+                    ? 'text-[#B45309]'
+                    : 'text-[#C2410C]'
+              }`}
+            >
+              {report.savingsRatePct.toFixed(0)}%
+            </p>
+            <p className="text-[10px] text-[#78716C]">Target ≥ 20%</p>
+          </div>
         </div>
-        <div className="text-right shrink-0">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
-            Savings Rate
-          </p>
-          <p
-            className={`mt-0.5 text-2xl font-bold tabular-nums ${
-              report.savingsRatePct >= 20
-                ? 'text-[#1B4332]'
-                : report.savingsRatePct >= 0
-                  ? 'text-[#B45309]'
-                  : 'text-[#C2410C]'
-            }`}
-          >
-            {report.savingsRatePct.toFixed(0)}%
-          </p>
-          <p className="text-[10px] text-[#78716C]">Target ≥ 20%</p>
+        <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-[#E8E3DC] text-xs tabular-nums">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#78716C]">Income</span>
+            <span className="font-semibold text-[#15803D]">{formatINR(report.totalPeriodIncome)}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#78716C]">Expense</span>
+            <span className="font-semibold text-[#C2410C]">{formatINR(report.totalPeriodExpense)}</span>
+          </div>
         </div>
       </div>
 
@@ -187,22 +199,29 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
 
         {/* 4-Pillar Mini Breakdown */}
         <div className="grid grid-cols-2 gap-2.5 pt-2">
-          {report.pillars.map((p) => (
-            <div key={p.id} className="rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] p-2.5 space-y-1">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-medium text-[#1C1917] truncate">{p.label}</span>
-                <span className="font-bold text-[#1B4332] tabular-nums">
-                  {p.score}/{p.max}
-                </span>
+          {report.pillars.map((p) => {
+            const ratio = p.max > 0 ? (p.score / p.max) * 100 : 0;
+            const barColor =
+              ratio >= 80 ? 'bg-[#1B4332]' : ratio >= 50 ? 'bg-[#B45309]' : 'bg-[#C2410C]';
+            const textColor =
+              ratio >= 80 ? 'text-[#1B4332]' : ratio >= 50 ? 'text-[#B45309]' : 'text-[#C2410C]';
+            return (
+              <div key={p.id} className="rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] p-2.5 space-y-1">
+                <div className="flex items-center justify-between text-[11px] gap-1">
+                  <span className="font-medium text-[#1C1917] truncate">{p.label}</span>
+                  <span className={`font-bold tabular-nums shrink-0 ${textColor}`}>
+                    {p.score}/{p.max}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-[#E8E3DC] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${barColor}`}
+                    style={{ width: `${ratio}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-[#E8E3DC] overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-[#1B4332]"
-                  style={{ width: `${(p.score / p.max) * 100}%` }}
-                />
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -304,7 +323,10 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
       {/* 4. Cashflow Trend Bar Chart */}
       <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
         <div className="flex items-center justify-between">
-          <p className="text-sm font-semibold text-[#1C1917]">Cashflow Trend</p>
+          <div>
+            <p className="text-sm font-semibold text-[#1C1917]">Cashflow Trend</p>
+            <p className="text-[11px] text-[#78716C]">Taller green bars mean stronger monthly savings.</p>
+          </div>
           <div className="flex items-center gap-3 text-[11px] text-[#78716C]">
             <span className="inline-flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-[#15803D]" /> Income
@@ -314,26 +336,47 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
             </span>
           </div>
         </div>
-        <div className="flex items-end gap-2 pt-2 h-28 overflow-x-auto no-scrollbar">
+        <div className="flex items-end gap-3 pt-2 h-44 overflow-x-auto no-scrollbar">
           {report.trendMonths.map((m) => {
             const incH = m.inc.div(maxTrend).times(100).toNumber();
             const expH = m.exp.div(maxTrend).times(100).toNumber();
+            const fmtShort = (val: Decimal) => {
+              const n = val.toNumber();
+              if (n <= 0) return '';
+              if (n >= 100000) return `₹${(n / 100000).toFixed(1)}L`;
+              if (n >= 1000) return `₹${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+              return `₹${n.toFixed(0)}`;
+            };
             return (
               <div
                 key={m.key}
-                className="flex-1 min-w-[36px] flex flex-col items-center gap-1.5 h-full justify-end"
+                className="flex-1 min-w-[56px] flex flex-col items-center gap-1.5 h-full justify-end"
               >
-                <div className="w-full flex items-end justify-center gap-1 flex-1">
-                  <div
-                    className="w-2.5 rounded-t bg-[#15803D]/85 transition-all"
-                    style={{ height: `${Math.max(4, incH)}%` }}
-                  />
-                  <div
-                    className="w-2.5 rounded-t bg-[#C2410C]/85 transition-all"
-                    style={{ height: `${Math.max(4, expH)}%` }}
-                  />
+                <div className="w-full flex items-end justify-center gap-1.5 flex-1 border-b border-[#E8E3DC]">
+                  <div className="flex flex-col items-center justify-end h-full">
+                    {m.inc.greaterThan(0) && (
+                      <span className="text-[9px] font-semibold text-[#15803D] tabular-nums mb-0.5">
+                        {fmtShort(m.inc)}
+                      </span>
+                    )}
+                    <div
+                      className="w-5 sm:w-6 rounded-t-md bg-[#15803D]/85 transition-all"
+                      style={{ height: m.inc.greaterThan(0) ? `${Math.max(4, Math.min(84, incH * 0.84))}%` : '0%' }}
+                    />
+                  </div>
+                  <div className="flex flex-col items-center justify-end h-full">
+                    {m.exp.greaterThan(0) && (
+                      <span className="text-[9px] font-semibold text-[#C2410C] tabular-nums mb-0.5">
+                        {fmtShort(m.exp)}
+                      </span>
+                    )}
+                    <div
+                      className="w-5 sm:w-6 rounded-t-md bg-[#C2410C]/85 transition-all"
+                      style={{ height: m.exp.greaterThan(0) ? `${Math.max(4, Math.min(84, expH * 0.84))}%` : '0%' }}
+                    />
+                  </div>
                 </div>
-                <span className="text-[10px] font-medium text-[#78716C]">{m.label}</span>
+                <span className="text-[11px] font-medium text-[#78716C]">{m.label}</span>
               </div>
             );
           })}
@@ -349,8 +392,8 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
           </p>
         ) : (
           <>
-            <div className="flex items-center justify-center py-1">
-              <svg width="120" height="120" viewBox="0 0 120 120" className="-rotate-90">
+            <div className="relative flex items-center justify-center py-1">
+              <svg width="136" height="136" viewBox="0 0 120 120" className="-rotate-90">
                 <circle
                   cx="60"
                   cy="60"
@@ -378,6 +421,12 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
                   );
                 })}
               </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
+                <span className="text-[10px] text-[#78716C]">Total</span>
+                <span className="text-xs font-bold text-[#1C1917] tabular-nums">
+                  {formatINR(report.totalPeriodExpense)}
+                </span>
+              </div>
             </div>
             <div className="divide-y divide-[#E8E3DC]">
               {report.categoryBreakdown.map((item) => (
@@ -412,7 +461,10 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
 
       {/* 6. Asset vs Debt Mix */}
       <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
-        <p className="text-sm font-semibold text-[#1C1917]">Asset vs. Debt Mix</p>
+        <div>
+          <p className="text-sm font-semibold text-[#1C1917]">Asset vs. Debt Mix</p>
+          <p className="text-[11px] text-[#78716C]">Aim to keep loans & cards under 30% of total assets.</p>
+        </div>
         <div className="h-3 w-full rounded-full bg-[#F4F0EA] overflow-hidden flex">
           <div className="h-full bg-[#1B4332]" style={{ width: `${liquidPct}%` }} />
           <div className="h-full bg-[#15803D]" style={{ width: `${invPct}%` }} />
@@ -440,7 +492,7 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
           <p className="text-sm font-semibold text-[#1C1917]">Top 5 Largest Expenses</p>
           <div className="divide-y divide-[#E8E3DC]">
             {report.topExpenses.map((tx, idx) => (
-              <div key={tx.id ?? idx} className="py-2.5 flex items-center justify-between text-xs">
+              <div key={tx.id ?? idx} className="py-2.5 flex items-center justify-between gap-3 text-xs">
                 <div className="min-w-0">
                   <p className="font-medium text-[#1C1917] truncate">{tx.title}</p>
                   <p className="text-[11px] text-[#78716C]">{tx.date}</p>

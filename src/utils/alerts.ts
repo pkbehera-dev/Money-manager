@@ -80,6 +80,21 @@ export function markBackupCompleted(): void {
   localStorage.setItem(LAST_BACKUP_AT_KEY, String(Date.now()));
 }
 
+export function getLastBackupInfo(): {
+  lastBackupAt: number | null;
+  daysSince: number | null;
+  isOverdue: boolean;
+} {
+  try {
+    const raw = Number(localStorage.getItem(LAST_BACKUP_AT_KEY) || 0);
+    if (!raw) return { lastBackupAt: null, daysSince: null, isOverdue: true };
+    const daysSince = Math.max(0, Math.floor((Date.now() - raw) / 86400000));
+    return { lastBackupAt: raw, daysSince, isOverdue: daysSince >= 14 };
+  } catch {
+    return { lastBackupAt: null, daysSince: null, isOverdue: true };
+  }
+}
+
 function getDismissedMap(): Record<string, number> {
   try {
     const raw = localStorage.getItem(DISMISSED_KEY);

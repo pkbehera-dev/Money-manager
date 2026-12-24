@@ -4,6 +4,7 @@ import { ArrowLeftRight, BarChart3, ChevronLeft, Home, MoreHorizontal, Sparkles 
 import { db, ensureSystemCategories, requestPersistentStorage, type TransactionRecord } from './db/schema';
 import { HomeTab } from './components/HomeTab';
 import { TransactionsTab } from './components/TransactionsTab';
+import { UndoToastHost } from './components/UndoToast';
 import type { MoreSection } from './components/MoreTab';
 import type { AlertActionType } from './utils/alerts';
 
@@ -333,6 +334,8 @@ export function App() {
           })}
         </div>
       </nav>
+
+      <UndoToastHost />
 
       <Suspense fallback={null}>
         <TransactionModal

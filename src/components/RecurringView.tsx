@@ -10,9 +10,11 @@ import {
   type TransactionType,
 } from '../db/schema';
 import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
+import { getIsoDateInfo } from '../utils/cardDates';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
+import { showUndoToast } from './UndoToast';
 
 interface RecurringViewProps {
   accounts: Account[];
@@ -116,10 +118,23 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-[#1C1917] truncate">{item.name}</p>
                   <p className="text-xs text-[#78716C] truncate">
-                    {item.frequency} • Next: {item.nextDate} •{' '}
-                    {accountMap.get(item.accountId)?.name ?? 'Account'}
-                    {item.autoExecute ? ' • Auto' : ' • Remind'}
+                    {item.frequency} • {accountMap.get(item.accountId)?.name ?? 'Account'}
                   </p>
+                  {(() => {
+                    const due = getIsoDateInfo(item.nextDate);
+                    const urgent = due.daysLeft <= 5;
+                    return (
+                      <span
+                        className={`inline-block mt-1 px-2 py-0.5 rounded-md border text-[10px] tabular-nums ${
+                          urgent
+                            ? 'bg-[#C2410C] border-[#C2410C] text-[#FAF8F5] font-bold'
+                            : 'bg-[#FFF7ED] border-[#C2410C]/25 text-[#C2410C] font-semibold'
+                        }`}
+                      >
+                        Due: {due.label} • {due.countdown}
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -359,7 +374,11 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
         message={`Are you sure you want to delete "${confirmDelete?.name ?? ''}"?`}
         onConfirm={async () => {
           if (confirmDelete?.id) {
-            await db.recurring.delete(confirmDelete.id);
+            const { id, ...restoreData } = confirmDelete;
+            await db.recurring.delete(id);
+            showUndoToast(`Deleted "${confirmDelete.name}"`, () =>
+              db.recurring.add(restoreData).then(() => undefined)
+            );
           }
           setConfirmDelete(null);
         }}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowLeft,
   Bell,
@@ -55,6 +56,7 @@ import { AmountInput } from './AmountInput';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
   getAlertPreferences,
+  getLastBackupInfo,
   markBackupCompleted,
   saveAlertPreferences,
   type AlertPreferences,
@@ -161,6 +163,16 @@ export function MoreTab({
   const [confirmErase, setConfirmErase] = useState(false);
   const [confirmLoadSample, setConfirmLoadSample] = useState(false);
   const [alertPrefs, setAlertPrefs] = useState<AlertPreferences>(() => getAlertPreferences());
+  const [backupTick, setBackupTick] = useState(0);
+  const backupInfo = getLastBackupInfo();
+  const hasAnyData = accounts.length > 0 || transactions.length > 0;
+  const showBackupBadge = hasAnyData && backupInfo.isOverdue;
+  void backupTick;
+
+  const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+  const goals = useLiveQuery(() => db.goals.toArray(), [], []);
+  const recurring = useLiveQuery(() => db.recurring.toArray(), [], []);
+  const lentBorrowed = useLiveQuery(() => db.lentBorrowed.toArray(), [], []);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -660,16 +672,35 @@ export function MoreTab({
 
         {/* Backup & Restore */}
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
-          <div>
-            <p className="text-sm font-semibold text-[#1C1917]">Backup & Restore</p>
-            <p className="text-xs text-[#78716C]">
-              Export or import your local IndexedDB data as JSON.
-            </p>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-[#1C1917]">Backup & Restore</p>
+              <p className="text-xs text-[#78716C]">
+                Export or import your local IndexedDB data as JSON.
+              </p>
+            </div>
+            {showBackupBadge ? (
+              <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#FFF7ED] border border-[#C2410C]/25 text-[10px] font-semibold text-[#C2410C] tabular-nums">
+                {backupInfo.daysSince === null ? 'Never backed up' : `${backupInfo.daysSince}d ago`}
+              </span>
+            ) : backupInfo.lastBackupAt ? (
+              <span className="shrink-0 px-2 py-0.5 rounded-full bg-[#ECFDF5] border border-[#15803D]/20 text-[10px] font-semibold text-[#15803D] tabular-nums">
+                {backupInfo.daysSince === 0 ? 'Backed up today' : `${backupInfo.daysSince}d ago`}
+              </span>
+            ) : null}
           </div>
+          {showBackupBadge && (
+            <p className="text-[11px] text-[#C2410C] bg-[#FFF7ED] border border-[#C2410C]/20 rounded-xl px-3 py-2">
+              Your data lives locally on this device. Export a backup every 14 days to protect your history.
+            </p>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={handleExport}
+              onClick={async () => {
+                await handleExport();
+                setBackupTick((t) => t + 1);
+              }}
               className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold transition"
             >
               <Download size={16} />
@@ -694,13 +725,58 @@ export function MoreTab({
 
           {pendingBackup && (
             <div className="rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] p-3.5 space-y-3">
-              <p className="text-xs text-[#1C1917]">
-                Import backup from{' '}
-                <span className="font-semibold">
-                  {new Date(pendingBackup.exportedAt).toLocaleString()}
-                </span>
-                ?
-              </p>
+              <div>
+                <p className="text-xs font-semibold text-[#1C1917]">
+                  Import Preview (v{pendingBackup.schemaVersion})
+                </p>
+                <p className="text-[11px] text-[#78716C]">
+                  Exported {new Date(pendingBackup.exportedAt).toLocaleString()}
+                </p>
+              </div>
+              <div className="rounded-lg bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC] text-[11px] tabular-nums">
+                <div className="px-2.5 py-1.5 flex items-center justify-between font-semibold text-[#78716C]">
+                  <span>Table</span>
+                  <div className="flex items-center gap-3">
+                    <span className="w-12 text-right">Now</span>
+                    <span className="w-12 text-right">File</span>
+                    <span className="w-12 text-right">Diff</span>
+                  </div>
+                </div>
+                {(
+                  [
+                    { label: 'Accounts', cur: accounts.length, next: pendingBackup.data.accounts.length },
+                    { label: 'Transactions', cur: transactions.length, next: pendingBackup.data.transactions.length },
+                    { label: 'Categories', cur: categories.length, next: pendingBackup.data.categories.length },
+                    { label: 'Budgets', cur: budgets.length, next: pendingBackup.data.budgets.length },
+                    { label: 'Investments', cur: investments.length, next: pendingBackup.data.investments?.length ?? 0 },
+                    { label: 'Goals', cur: goals.length, next: pendingBackup.data.goals?.length ?? 0 },
+                    { label: 'Recurring', cur: recurring.length, next: pendingBackup.data.recurring?.length ?? 0 },
+                    { label: 'Lent/Borrowed', cur: lentBorrowed.length, next: pendingBackup.data.lentBorrowed?.length ?? 0 },
+                  ] as const
+                ).map((row) => {
+                  const diff = row.next - row.cur;
+                  return (
+                    <div key={row.label} className="px-2.5 py-1.5 flex items-center justify-between">
+                      <span className="text-[#1C1917] font-medium">{row.label}</span>
+                      <div className="flex items-center gap-3">
+                        <span className="w-12 text-right text-[#78716C]">{row.cur}</span>
+                        <span className="w-12 text-right font-semibold text-[#1C1917]">{row.next}</span>
+                        <span
+                          className={`w-12 text-right font-semibold ${
+                            diff > 0
+                              ? 'text-[#15803D]'
+                              : diff < 0
+                                ? 'text-[#C2410C]'
+                                : 'text-[#78716C]'
+                          }`}
+                        >
+                          {diff > 0 ? `+${diff}` : diff}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -822,7 +898,14 @@ export function MoreTab({
                 </div>
                 <span className="text-sm font-medium text-[#1C1917]">{row.label}</span>
               </div>
-              <ChevronRight size={18} className="text-[#78716C]" />
+              <div className="flex items-center gap-2 shrink-0">
+                {row.id === 'settings' && showBackupBadge && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#FFF7ED] border border-[#C2410C]/25 text-[10px] font-semibold text-[#C2410C]">
+                    Backup due
+                  </span>
+                )}
+                <ChevronRight size={18} className="text-[#78716C]" />
+              </div>
             </button>
           );
         })}

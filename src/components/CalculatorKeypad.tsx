@@ -96,18 +96,33 @@ export function evaluateDecimalExpression(expr: string): string {
 
 export function CalculatorKeypad({ isOpen, value, onChange, onClose }: CalculatorKeypadProps) {
   const [expr, setExpr] = useState(value || '');
+  const exprRef = useRef(value || '');
   const longPressTimerRef = useRef<number | null>(null);
   const wasOpenRef = useRef(false);
 
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent('mm-keypad-toggle', { detail: isOpen }));
-    if (isOpen && !wasOpenRef.current) {
-      setExpr(value || '');
+  const commitExpr = (next: string) => {
+    exprRef.current = next;
+    setExpr(next);
+    if (!OPS.some((op) => next.includes(op))) {
+      onChange(next);
     }
-    wasOpenRef.current = isOpen;
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    window.dispatchEvent(new CustomEvent('mm-keypad-toggle', { detail: true }));
     return () => {
       window.dispatchEvent(new CustomEvent('mm-keypad-toggle', { detail: false }));
     };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
+      const initial = value || '';
+      exprRef.current = initial;
+      setExpr(initial);
+    }
+    wasOpenRef.current = isOpen;
   }, [isOpen, value]);
 
   const hasOperator = OPS.some((op) => expr.includes(op));
@@ -115,53 +130,51 @@ export function CalculatorKeypad({ isOpen, value, onChange, onClose }: Calculato
 
   const appendChar = (ch: string) => {
     haptic(10);
-    setExpr((prev) => {
-      if (isOp(ch)) {
-        if (!prev) return prev;
-        const last = prev[prev.length - 1];
-        if (isOp(last)) {
-          return prev.slice(0, -1) + ch;
-        }
-        if (last === '.') return prev + '0' + ch;
-        return prev + ch;
-      }
+    const prev = exprRef.current;
 
-      // Current operand
-      const parts = prev.split(/[+−×÷]/);
-      const currentOp = parts[parts.length - 1] ?? '';
-
-      if (ch === '.') {
-        if (currentOp.includes('.')) return prev;
-        return currentOp === '' ? prev + '0.' : prev + '.';
+    if (isOp(ch)) {
+      if (!prev) return;
+      const last = prev[prev.length - 1];
+      if (isOp(last)) {
+        commitExpr(prev.slice(0, -1) + ch);
+        return;
       }
-
-      // Enforce max 2 decimal places per operand
-      if (currentOp.includes('.')) {
-        const decPart = currentOp.split('.')[1] ?? '';
-        if (decPart.length >= 2) return prev;
+      if (last === '.') {
+        commitExpr(prev + '0' + ch);
+        return;
       }
+      commitExpr(prev + ch);
+      return;
+    }
 
-      const next = prev + ch;
-      if (!OPS.some((op) => next.includes(op))) {
-        onChange(next);
-      }
-      return next;
-    });
+    // Current operand
+    const parts = prev.split(/[+−×÷]/);
+    const currentOp = parts[parts.length - 1] ?? '';
+
+    if (ch === '.') {
+      if (currentOp.includes('.')) return;
+      commitExpr(currentOp === '' ? prev + '0.' : prev + '.');
+      return;
+    }
+
+    // Enforce max 2 decimal places per operand
+    if (currentOp.includes('.')) {
+      const decPart = currentOp.split('.')[1] ?? '';
+      if (decPart.length >= 2) return;
+    }
+
+    commitExpr(prev + ch);
   };
 
   const handleBackspace = () => {
     haptic(10);
-    setExpr((prev) => {
-      const next = prev.slice(0, -1);
-      if (!OPS.some((op) => next.includes(op))) {
-        onChange(next);
-      }
-      return next;
-    });
+    const next = exprRef.current.slice(0, -1);
+    commitExpr(next);
   };
 
   const handleClear = () => {
     haptic([10, 25, 10]);
+    exprRef.current = '';
     setExpr('');
     onChange('');
   };
@@ -169,11 +182,12 @@ export function CalculatorKeypad({ isOpen, value, onChange, onClose }: Calculato
   const handleEvaluateOrDone = () => {
     haptic(12);
     if (hasOperator) {
-      const res = evaluateDecimalExpression(expr);
+      const res = evaluateDecimalExpression(exprRef.current);
+      exprRef.current = res;
       setExpr(res);
       onChange(res);
     } else {
-      if (expr) onChange(expr);
+      if (exprRef.current) onChange(exprRef.current);
       onClose();
     }
   };

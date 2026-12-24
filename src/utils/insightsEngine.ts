@@ -60,6 +60,10 @@ export interface InsightsReport {
   topExpenses: { id?: number; title: string; date: string; amount: Decimal }[];
 }
 
+function toLocalMonthKey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export function computeInsightsReport(params: {
   accounts: Account[];
   categories: Category[];
@@ -70,18 +74,19 @@ export function computeInsightsReport(params: {
 }): InsightsReport {
   const { accounts, categories, transactions, budgets, investments, timeframe } = params;
   const now = new Date();
-  const currentMonthKey = now.toISOString().slice(0, 7);
+  const currentMonthKey = toLocalMonthKey(now);
   const daysElapsed = Math.max(1, now.getDate());
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const daysRemaining = Math.max(0, daysInMonth - daysElapsed);
+  const daysRemaining = Math.max(1, daysInMonth - daysElapsed + 1);
+  const daysInLastMonth = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
 
   const periodMonthKeys: string[] = [];
   const priorMonthKeys: string[] = [];
   if (timeframe === 'LM') {
     const lm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const pm = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-    periodMonthKeys.push(lm.toISOString().slice(0, 7));
-    priorMonthKeys.push(pm.toISOString().slice(0, 7));
+    periodMonthKeys.push(toLocalMonthKey(lm));
+    priorMonthKeys.push(toLocalMonthKey(pm));
   } else if (timeframe === 'ALL') {
     const monthsSet = new Set(transactions.map((t) => t.date.slice(0, 7)));
     if (monthsSet.size === 0) monthsSet.add(currentMonthKey);
@@ -90,9 +95,9 @@ export function computeInsightsReport(params: {
     const monthsCount = timeframe === '1M' ? 1 : timeframe === '3M' ? 3 : 6;
     for (let i = monthsCount - 1; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      periodMonthKeys.push(d.toISOString().slice(0, 7));
+      periodMonthKeys.push(toLocalMonthKey(d));
       const pd = new Date(now.getFullYear(), now.getMonth() - i - monthsCount, 1);
-      priorMonthKeys.push(pd.toISOString().slice(0, 7));
+      priorMonthKeys.push(toLocalMonthKey(pd));
     }
   }
 
@@ -120,20 +125,24 @@ export function computeInsightsReport(params: {
     .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
 
   const lastMonthDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const lastMonthKey = lastMonthDate.toISOString().slice(0, 7);
+  const lastMonthKey = toLocalMonthKey(lastMonthDate);
   const lastMonthExpense = transactions
     .filter((t) => t.type === 'Expense' && t.date.startsWith(lastMonthKey))
     .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
 
   // 1. Health Score (4 pillars)
   // Pillar 1: Savings Rate (30 pts, target >= 20%)
-  const refInc = totalPeriodIncome.greaterThan(0) ? totalPeriodIncome : curMonthIncome;
-  const refExp = totalPeriodIncome.greaterThan(0) ? totalPeriodExpense : curMonthExpense;
-  const savingsRatePct = refInc.greaterThan(0)
-    ? refInc.minus(refExp).div(refInc).times(100).toNumber()
+  const periodSavingsRatePct = totalPeriodIncome.greaterThan(0)
+    ? totalPeriodIncome.minus(totalPeriodExpense).div(totalPeriodIncome).times(100).toNumber()
     : 0;
+  const savingsRatePct =
+    totalPeriodIncome.greaterThan(0)
+      ? periodSavingsRatePct
+      : timeframe === '1M' && curMonthIncome.greaterThan(0)
+        ? curMonthIncome.minus(curMonthExpense).div(curMonthIncome).times(100).toNumber()
+        : 0;
   const savingsPts =
-    refInc.isZero()
+    totalPeriodIncome.isZero() && curMonthIncome.isZero()
       ? 15
       : Math.max(0, Math.min(30, Math.round((Math.max(0, savingsRatePct) / 20) * 30)));
 
@@ -241,12 +250,12 @@ export function computeInsightsReport(params: {
     new Decimal(0)
   );
   const safeDailySpend =
-    totalBudgetLimit.greaterThan(0) && daysRemaining > 0
+    totalBudgetLimit.greaterThan(0)
       ? Decimal.max(0, totalBudgetLimit.minus(budgetedCurExpense)).div(daysRemaining)
       : null;
 
   const lastMonthDailyBurn = lastMonthExpense.greaterThan(0)
-    ? lastMonthExpense.div(30)
+    ? lastMonthExpense.div(daysInLastMonth)
     : new Decimal(0);
   const vsLastMonthPct = lastMonthDailyBurn.greaterThan(0)
     ? dailyBurn.minus(lastMonthDailyBurn).div(lastMonthDailyBurn).times(100).toDecimalPlaces(0).toNumber()
@@ -377,8 +386,10 @@ export function computeInsightsReport(params: {
     })
     .sort((a, b) => b.amount.minus(a.amount).toNumber());
 
-  // 6. Asset vs Debt Mix
-  const invTotal = investments.reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
+  // 6. Asset vs Debt Mix (exclude closed investments to match Home Net Worth)
+  const invTotal = investments
+    .filter((i) => i.status !== 'closed')
+    .reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
   const debtTotal = accounts
     .filter((a) => (a.type === 'Credit Card' || a.type === 'Loan') && !a.archived)
     .reduce((s, a) => s.plus(toDecimal(a.balance)), new Decimal(0));
@@ -411,9 +422,10 @@ export function computeInsightsReport(params: {
     categoryBreakdown,
     totalPeriodExpense,
     totalPeriodIncome,
-    savingsRatePct,
+    savingsRatePct: periodSavingsRatePct,
     netCashflow: totalPeriodIncome.minus(totalPeriodExpense),
     netCashflowDeltaPct: (() => {
+      if (timeframe === 'ALL') return null;
       const priorInc = priorTx
         .filter((t) => t.type === 'Income')
         .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));

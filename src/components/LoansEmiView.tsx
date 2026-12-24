@@ -10,8 +10,10 @@ import {
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
 import { calculateLoanSummary } from '../utils/loan';
+import { getIsoDateInfo } from '../utils/cardDates';
 import { compressIconFromUrl } from '../utils/iconCompress';
 import { ConfirmDialog } from './ConfirmDialog';
+import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
 
 interface LoansEmiViewProps {
@@ -32,9 +34,31 @@ function getLoanStats(loan: Account) {
   const emi = toDecimal(loan.monthlyEmi ?? '0');
   const totalEmis = loan.tenureMonths ?? 1;
   const paidAmount = Decimal.max(0, principal.minus(owed));
-  const paidEmis = emi.greaterThan(0)
+  const balancePaidEmis = emi.greaterThan(0)
     ? Math.min(totalEmis, Math.floor(paidAmount.div(emi).toNumber()))
     : 0;
+
+  // Respect the loan date system: count EMIs whose scheduled due date is on or before today.
+  const todayStr = new Date().toISOString().slice(0, 10);
+  let elapsedEmis = 0;
+  if (loan.firstEmiDate) {
+    for (let i = 0; i < totalEmis; i++) {
+      if (addMonthsToDate(loan.firstEmiDate, i) <= todayStr) {
+        elapsedEmis += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  const paidEmis = Math.min(totalEmis, Math.max(balancePaidEmis, elapsedEmis));
+  const progressPct = totalEmis > 0 ? Math.min(100, Math.round((paidEmis / totalEmis) * 100)) : 0;
+  const nextEmiDate =
+    paidEmis >= totalEmis
+      ? 'Paid off'
+      : loan.firstEmiDate
+        ? addMonthsToDate(loan.firstEmiDate, paidEmis)
+        : '—';
   const endDate = loan.firstEmiDate
     ? addMonthsToDate(loan.firstEmiDate, Math.max(0, totalEmis - 1))
     : '—';
@@ -45,7 +69,7 @@ function getLoanStats(loan: Account) {
     tenureMonths: totalEmis,
   });
 
-  return { principal, owed, emi, totalEmis, paidEmis, endDate, summary };
+  return { principal, owed, emi, totalEmis, paidEmis, progressPct, nextEmiDate, endDate, summary };
 }
 
 export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
@@ -446,6 +470,21 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
             </div>
           </div>
 
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-[#78716C] tabular-nums">
+              <span>{stats.paidEmis} / {stats.totalEmis} EMIs paid</span>
+              <span className="font-semibold text-[#1B4332]">{stats.progressPct}%</span>
+            </div>
+            <div className="h-2 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  stats.progressPct >= 100 ? 'bg-[#15803D]' : 'bg-[#1B4332]'
+                }`}
+                style={{ width: `${stats.progressPct}%` }}
+              />
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 gap-3 pt-2 border-t border-[#E8E3DC] text-xs">
             <div>
               <p className="text-[#78716C]">Borrowed Amount</p>
@@ -460,9 +499,9 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
               </p>
             </div>
             <div>
-              <p className="text-[#78716C]">EMIs</p>
-              <p className="font-semibold text-[#1C1917] tabular-nums mt-0.5">
-                {stats.paidEmis} / {stats.totalEmis} paid
+              <p className="text-[#78716C]">Next EMI</p>
+              <p className="font-semibold text-[#1B4332] tabular-nums mt-0.5">
+                {stats.nextEmiDate}
               </p>
             </div>
             <div>
@@ -512,27 +551,43 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
             <h2 className="text-sm font-semibold text-[#1C1917]">EMI Schedule</h2>
           </div>
           <div className="max-h-72 overflow-y-auto divide-y divide-[#E8E3DC]">
-            {scheduleRows.map((row) => (
-              <div
-                key={row.idx}
-                className={`py-2.5 flex items-center justify-between text-xs ${
-                  row.idx <= stats.paidEmis ? 'opacity-50' : ''
-                }`}
-              >
-                <div>
-                  <p className="font-medium text-[#1C1917]">
-                    #{row.idx} • {row.date}
-                  </p>
-                  <p className="text-[11px] text-[#78716C] tabular-nums">
-                    Prin: {formatINR(row.principalPart)} • Int: {formatINR(row.interestPart)}
-                  </p>
+            {scheduleRows.map((row) => {
+              const isPaid = row.idx <= stats.paidEmis;
+              const isNext = row.idx === stats.paidEmis + 1;
+              return (
+                <div
+                  key={row.idx}
+                  className={`py-2.5 px-2 -mx-2 rounded-xl flex items-center justify-between text-xs ${
+                    isPaid ? 'opacity-60' : isNext ? 'bg-[#ECFDF5]/60' : ''
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <p className="font-medium text-[#1C1917]">
+                        #{row.idx} • {row.date}
+                      </p>
+                      {isPaid && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#ECFDF5] text-[#15803D] text-[10px] font-semibold">
+                          Paid
+                        </span>
+                      )}
+                      {isNext && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-[#1B4332] text-[#FAF8F5] text-[10px] font-semibold">
+                          Next
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#78716C] tabular-nums">
+                      Prin: {formatINR(row.principalPart)} • Int: {formatINR(row.interestPart)}
+                    </p>
+                  </div>
+                  <div className="text-right tabular-nums">
+                    <p className="font-semibold text-[#1C1917]">{formatINR(row.emi)}</p>
+                    <p className="text-[10px] text-[#78716C]">Bal: {formatINR(row.remaining)}</p>
+                  </div>
                 </div>
-                <div className="text-right tabular-nums">
-                  <p className="font-semibold text-[#1C1917]">{formatINR(row.emi)}</p>
-                  <p className="text-[10px] text-[#78716C]">Bal: {formatINR(row.remaining)}</p>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -571,31 +626,37 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
         </div>
         <button
           type="button"
-          onClick={() => setShowForm((s) => !s)}
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold transition"
+          onClick={() => {
+            resetForm();
+            setShowForm(true);
+          }}
+          className="inline-flex items-center gap-1 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold active:scale-[0.98] transition"
         >
           <Plus size={15} />
           Add Loan
         </button>
       </div>
 
-      {showForm && (
-        <form
-          onSubmit={handleCreateLoan}
-          className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3"
-        >
-          <p className="text-sm font-semibold text-[#1C1917]">
-            {editingLoan ? 'Edit Loan' : 'New Loan'}
-          </p>
-
+      <FormSheet
+        isOpen={showForm}
+        title={editingLoan ? 'Edit Loan' : 'New Loan'}
+        submitLabel={editingLoan ? 'Update Loan' : 'Save Loan'}
+        onClose={resetForm}
+        onSubmit={handleCreateLoan}
+      >
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+            Loan Name
+          </label>
           <input
             type="text"
-            placeholder="Loan Name (e.g., Home Loan, Car Loan)"
+            placeholder="e.g., Home Loan, Car Loan"
             value={name}
             onChange={(e) => setName(e.target.value)}
             required
-            className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
           />
+        </div>
 
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center shrink-0 overflow-hidden">
@@ -632,16 +693,12 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
             <label className="block text-[11px] font-medium text-[#78716C] mb-1">
               Sanctioned Principal Amount (₹)
             </label>
-            <input
-              type="number"
-              step="0.01"
-              min="1"
-              inputMode="decimal"
-              placeholder="e.g., 500000"
+            <AmountInput
               value={principal}
-              onChange={(e) => setPrincipal(e.target.value)}
+              onChange={setPrincipal}
+              placeholder="e.g., 500000"
               required
-              className="w-full px-3.5 py-2 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none"
             />
           </div>
 
@@ -745,23 +802,32 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
               </span>
             </div>
           </div>
+      </FormSheet>
 
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className="flex-1 py-2.5 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold"
-            >
-              {editingLoan ? 'Update Loan' : 'Save Loan'}
-            </button>
-            <button
-              type="button"
-              onClick={resetForm}
-              className="px-4 py-2.5 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold"
-            >
-              Cancel
-            </button>
+      {loanAccounts.length > 0 && (() => {
+        const totalOwed = loanAccounts.reduce((s, l) => s.plus(toDecimal(l.balance)), new Decimal(0));
+        const totalMonthlyEmi = loanAccounts.reduce(
+          (s, l) => s.plus(toDecimal(l.monthlyEmi ?? '0')),
+          new Decimal(0)
+        );
+        return (
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 grid grid-cols-2 gap-3 tabular-nums">
+            <div>
+              <p className="text-[11px] font-medium text-[#78716C]">Total Still Owed</p>
+              <p className="text-xl font-bold text-[#C2410C] mt-0.5">{formatINR(totalOwed)}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-[11px] font-medium text-[#78716C]">Monthly EMI</p>
+              <p className="text-xl font-bold text-[#1C1917] mt-0.5">{formatINR(totalMonthlyEmi)}</p>
+            </div>
           </div>
-        </form>
+        );
+      })()}
+
+      {loanAccounts.length > 0 && (
+        <p className="px-2 text-[11px] text-[#78716C]">
+          Tip: Tap any loan to see its EMI schedule — even small prepayments cut total interest.
+        </p>
       )}
 
       {loanAccounts.length === 0 ? (
@@ -776,33 +842,66 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
               <div
                 key={loan.id}
                 onClick={() => loan.id && setSelectedLoanId(loan.id)}
-                className="p-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-[#FAF8F5] transition first:rounded-t-2xl last:rounded-b-2xl"
+                className="p-4 space-y-2.5 cursor-pointer hover:bg-[#FAF8F5] transition first:rounded-t-2xl last:rounded-b-2xl"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332] shrink-0 overflow-hidden">
-                    {loan.iconUrl ? (
-                      <img src={loan.iconUrl} alt={loan.name} className="w-full h-full object-cover" />
-                    ) : (
-                      <Percent size={17} />
-                    )}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332] shrink-0 overflow-hidden">
+                      {loan.iconUrl ? (
+                        <img src={loan.iconUrl} alt={loan.name} className="w-full h-full object-cover" />
+                      ) : (
+                        <Percent size={17} />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#1C1917] truncate">{loan.name}</p>
+                      <p className="text-xs text-[#78716C] tabular-nums">
+                        {loan.interestRate ? `${loan.interestRate}% p.a.` : '0% p.a.'} •{' '}
+                        {stats.paidEmis}/{stats.totalEmis} EMIs paid
+                      </p>
+                      {stats.nextEmiDate === 'Paid off' ? (
+                        <span className="inline-block mt-1 px-2 py-0.5 rounded-md bg-[#ECFDF5] border border-[#15803D]/20 text-[10px] font-semibold text-[#15803D]">
+                          Paid off
+                        </span>
+                      ) : stats.nextEmiDate !== '—' ? (() => {
+                        const due = getIsoDateInfo(stats.nextEmiDate);
+                        const urgent = due.daysLeft <= 5;
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span
+                              className={`px-2 py-0.5 rounded-md border text-[10px] tabular-nums ${
+                                urgent
+                                  ? 'bg-[#C2410C] border-[#C2410C] text-[#FAF8F5] font-bold'
+                                  : 'bg-[#FFF7ED] border-[#C2410C]/25 text-[#C2410C] font-semibold'
+                              }`}
+                            >
+                              EMI: {due.label} • {due.countdown}
+                            </span>
+                            {stats.endDate !== '—' && (
+                              <span className="px-2 py-0.5 rounded-md bg-[#F4F0EA] border border-[#E8E3DC] text-[10px] font-medium text-[#78716C] tabular-nums">
+                                Ends: {getIsoDateInfo(stats.endDate).label}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })() : null}
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#1C1917] truncate">{loan.name}</p>
-                    <p className="text-xs text-[#78716C] tabular-nums">
-                      {loan.interestRate ? `${loan.interestRate}% p.a.` : '0% p.a.'} •{' '}
-                      {stats.paidEmis}/{stats.totalEmis} EMIs paid
+
+                  <div className="text-right shrink-0">
+                    <p className="text-sm font-bold text-[#C2410C] tabular-nums">
+                      {formatINR(loan.balance)}
                     </p>
-                    <p className="text-[11px] text-[#78716C] tabular-nums">
-                      Ends: {stats.endDate}
-                    </p>
+                    <p className="text-[10px] text-[#78716C]">Still owed</p>
                   </div>
                 </div>
-
-                <div className="text-right shrink-0">
-                  <p className="text-sm font-bold text-[#C2410C] tabular-nums">
-                    {formatINR(loan.balance)}
-                  </p>
-                  <p className="text-[10px] text-[#78716C]">Still owed</p>
+                <div className="h-1.5 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      stats.progressPct >= 100 ? 'bg-[#15803D]' : 'bg-[#1B4332]'
+                    }`}
+                    style={{ width: `${stats.progressPct}%` }}
+                  />
                 </div>
               </div>
             );

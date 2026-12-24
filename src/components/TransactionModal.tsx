@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, CreditCard, Landmark, Target, TrendingUp, Wallet, X } from 'lucide-react';
 import {
@@ -50,12 +50,67 @@ export function TransactionModal({
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [duplicateWarning, setDuplicateWarning] = useState('');
+  const [payeeFocused, setPayeeFocused] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const investments = useLiveQuery(() => db.investments.toArray(), [], []);
   const goals = useLiveQuery(() => db.goals.toArray(), [], []);
+  const allTransactions = useLiveQuery(() => db.transactions.toArray(), [], []);
   const activeInvestments = investments.filter((inv) => inv.status !== 'closed');
   const activeGoals = goals.filter((g) => g.status !== 'completed');
+
+  const payeeSuggestions = useMemo(() => {
+    if (type === 'Transfer') return [];
+    const stats = new Map<
+      string,
+      { label: string; count: number; lastUsed: number; catCounts: Map<number, number> }
+    >();
+    for (const tx of allTransactions) {
+      if (tx.type !== type || !tx.payee) continue;
+      const clean = tx.payee.trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      let entry = stats.get(key);
+      if (!entry) {
+        entry = { label: clean, count: 0, lastUsed: 0, catCounts: new Map() };
+        stats.set(key, entry);
+      }
+      entry.count += 1;
+      if (tx.createdAt > entry.lastUsed) entry.lastUsed = tx.createdAt;
+      if (tx.categoryId !== undefined) {
+        entry.catCounts.set(tx.categoryId, (entry.catCounts.get(tx.categoryId) ?? 0) + 1);
+      }
+    }
+
+    const q = payee.trim().toLowerCase();
+    const ranked: Array<{ label: string; score: number; count: number; lastUsed: number; topCatId?: number }> = [];
+    for (const [key, entry] of stats.entries()) {
+      if (q && key === q) continue; // already exact match
+      let score = 0;
+      if (!q) {
+        score = 1;
+      } else if (key.startsWith(q)) {
+        score = 3;
+      } else if (key.includes(q)) {
+        score = 2;
+      } else {
+        continue;
+      }
+      let topCatId: number | undefined;
+      let topCatCount = 0;
+      for (const [cid, cnt] of entry.catCounts.entries()) {
+        if (cnt > topCatCount) {
+          topCatCount = cnt;
+          topCatId = cid;
+        }
+      }
+      ranked.push({ label: entry.label, score, count: entry.count, lastUsed: entry.lastUsed, topCatId });
+    }
+
+    return ranked
+      .sort((a, b) => b.score - a.score || b.count - a.count || b.lastUsed - a.lastUsed)
+      .slice(0, 3);
+  }, [allTransactions, type, payee]);
 
   useEffect(() => {
     setDuplicateWarning('');
@@ -543,8 +598,31 @@ export function TransactionModal({
                       placeholder={type === 'Expense' ? 'e.g., Swiggy, Amazon' : 'e.g., Employer, Client'}
                       value={payee}
                       onChange={(e) => setPayee(e.target.value)}
+                      onFocus={() => setPayeeFocused(true)}
+                      onBlur={() => window.setTimeout(() => setPayeeFocused(false), 150)}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-[#1C1917] text-sm focus:outline-none focus:border-[#1B4332]"
                     />
+                    {payeeFocused && payeeSuggestions.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        {payeeSuggestions.map((s) => (
+                          <button
+                            key={s.label}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setPayee(s.label);
+                              if (categoryId === undefined && s.topCatId !== undefined) {
+                                setCategoryId(s.topCatId);
+                              }
+                              setPayeeFocused(false);
+                            }}
+                            className="px-2.5 py-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC] text-[11px] font-medium text-[#1C1917] hover:border-[#1B4332] active:scale-[0.98] transition"
+                          >
+                            {s.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </>
               ) : (

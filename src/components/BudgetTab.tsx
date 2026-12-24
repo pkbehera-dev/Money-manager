@@ -16,6 +16,7 @@ import { compressIconFromUrl } from '../utils/iconCompress';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
+import { showUndoToast } from './UndoToast';
 
 interface BudgetTabProps {
   categories: Category[];
@@ -160,6 +161,10 @@ export function BudgetTab({
           </button>
         ))}
       </div>
+
+      <p className="px-2 text-[11px] text-[#78716C]">
+        Tip: Transfers to Goals and Investments never distort your monthly budgets.
+      </p>
 
       {subTab === 'goals' ? (
         <div className="space-y-3">
@@ -447,7 +452,11 @@ export function BudgetTab({
         confirmLabel="Remove"
         onConfirm={async () => {
           if (confirmDeleteBudget?.id) {
-            await db.budgets.delete(confirmDeleteBudget.id);
+            const { id, ...restoreData } = confirmDeleteBudget;
+            await db.budgets.delete(id);
+            showUndoToast('Budget removed', () =>
+              db.budgets.add(restoreData).then(() => undefined)
+            );
           }
           setConfirmDeleteBudget(null);
         }}
@@ -670,7 +679,11 @@ export function BudgetTab({
         message={`Are you sure you want to delete "${confirmDeleteGoal?.name ?? ''}"?`}
         onConfirm={async () => {
           if (confirmDeleteGoal?.id) {
-            await db.goals.delete(confirmDeleteGoal.id);
+            const { id, ...restoreData } = confirmDeleteGoal;
+            await db.goals.delete(id);
+            showUndoToast(`Deleted goal "${confirmDeleteGoal.name}"`, () =>
+              db.goals.add(restoreData).then(() => undefined)
+            );
           }
           setConfirmDeleteGoal(null);
         }}
