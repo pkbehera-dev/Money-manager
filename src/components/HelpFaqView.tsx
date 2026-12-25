@@ -23,10 +23,10 @@ const GITHUB_REPO = 'https://github.com/pkbehera-dev/Money-manager';
 const SUPPORT_EMAIL = 'hello@pkbehera.in';
 
 const WHATS_NEW_ITEMS = [
-  'Salary-aware Safe Today card with inline insights & interactive breakdown (Bills, Loan EMIs, Credit Cards, SIPs, Goals, and custom Salary Day).',
-  'EPF Balance History (Last 5) tracking total balance vs. monthly share updates without fake gain percentages.',
-  'Upgraded NERO AI: separate FD / EPF / Mutual Fund answers, multi-account & credit card lookup, faster Quick Add (2.5k, yesterday, aliases), and Chat | Quick Add Help sheet.',
-  'New Help & FAQ, open-source GitHub links, What’s New, and offline Privacy Policy.',
+  'Standalone Android APK (PWA removed) with fixed status & navigation bar spacing on Android 15+.',
+  'New Forest Sage & Warm Paper adaptive Rupee app icon.',
+  'Built-in App Lock: 4-digit PIN lock + native Fingerprint / Biometric unlock toggle.',
+  'Native Backup Share/Save sheet, CalculatorKeypad haptics, and optional Daily 9 AM EMI/bill reminder.',
 ];
 
 const FAQ_ITEMS = [
@@ -53,6 +53,14 @@ const FAQ_ITEMS = [
   {
     q: 'How do I back up, restore, or move to another phone?',
     a: 'Go to More → Settings → Export Backup (JSON). On your new device, use Import Backup and inspect the Now | File | Diff preview before choosing Merge or Replace.',
+  },
+  {
+    q: 'How do App Lock and Fingerprint Unlock work?',
+    a: 'Enable App Lock (PIN) in More → Settings to protect the app with a 4-digit PIN (stored locally as a SHA-256 hash). Once enabled, toggle Fingerprint Unlock right below it to unlock using Android biometrics, with your PIN always available as backup.',
+  },
+  {
+    q: 'How do Daily 9 AM Reminders work?',
+    a: 'Turn on Daily 9 AM Reminder in More → Settings to receive an offline Android notification each morning when you have upcoming EMIs, credit card dues, or bills.',
   },
   {
     q: 'How do I get newer versions of the app?',
@@ -114,35 +122,42 @@ export function HelpFaqView({
           </section>
 
           <section className="space-y-1">
-            <h2 className="text-sm font-semibold text-[#1C1917]">3. NERO AI (Offline Assistant)</h2>
+            <h2 className="text-sm font-semibold text-[#1C1917]">3. App Lock &amp; Biometrics</h2>
+            <p className="text-[#78716C]">
+              If you enable App Lock, your 4-digit PIN is hashed locally using SHA-256 (never stored in plain text). Fingerprint or biometric verification is handled strictly by your Android OS — the app never accesses, reads, or stores your biometric data.
+            </p>
+          </section>
+
+          <section className="space-y-1">
+            <h2 className="text-sm font-semibold text-[#1C1917]">4. NERO AI (Offline Assistant)</h2>
             <p className="text-[#78716C]">
               NERO AI runs entirely using local, rule-based JavaScript logic inside your browser. Your questions and financial summaries are never sent to any external AI model or API.
             </p>
           </section>
 
           <section className="space-y-1">
-            <h2 className="text-sm font-semibold text-[#1C1917]">4. Backups &amp; Exports</h2>
+            <h2 className="text-sm font-semibold text-[#1C1917]">5. Backups &amp; Exports</h2>
             <p className="text-[#78716C]">
               When you export a JSON backup, the file is generated locally and saved to your device. You are solely responsible for securing exported backup files (including any cloud drive or email storage you choose to copy them to).
             </p>
           </section>
 
           <section className="space-y-1">
-            <h2 className="text-sm font-semibold text-[#1C1917]">5. Data Control &amp; Deletion</h2>
+            <h2 className="text-sm font-semibold text-[#1C1917]">6. Data Control &amp; Deletion</h2>
             <p className="text-[#78716C]">
               You can delete individual records anytime or permanently wipe all stored data using More → Settings → Erase All Data, or by clearing your browser’s site data.
             </p>
           </section>
 
           <section className="space-y-1">
-            <h2 className="text-sm font-semibold text-[#1C1917]">6. Offline Operation</h2>
+            <h2 className="text-sm font-semibold text-[#1C1917]">7. Offline Operation</h2>
             <p className="text-[#78716C]">
               All app code and assets are bundled directly inside the Android application so it operates fully offline. No personal financial records are ever transmitted over the network.
             </p>
           </section>
 
           <section className="space-y-1">
-            <h2 className="text-sm font-semibold text-[#1C1917]">7. Contact</h2>
+            <h2 className="text-sm font-semibold text-[#1C1917]">8. Contact</h2>
             <p className="text-[#78716C]">
               For privacy questions or security concerns, email{' '}
               <a
