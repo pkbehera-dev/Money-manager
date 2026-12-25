@@ -1,7 +1,24 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Capacitor } from '@capacitor/core';
+import { App as CapApp } from '@capacitor/app';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import './index.css';
 import App from './App';
+
+const isNativeApp = Capacitor.isNativePlatform();
+
+if (isNativeApp) {
+  StatusBar.setStyle({ style: Style.Light }).catch(() => {});
+  StatusBar.setBackgroundColor({ color: '#FAF8F5' }).catch(() => {});
+  CapApp.addListener('backButton', ({ canGoBack }) => {
+    if (canGoBack) {
+      window.history.back();
+    } else {
+      void CapApp.minimizeApp();
+    }
+  }).catch(() => {});
+}
 
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
@@ -15,7 +32,7 @@ if (typeof window !== 'undefined') {
   });
 }
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+if (!isNativeApp && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let refreshing = false;
   const hadController = Boolean(navigator.serviceWorker.controller);
 
