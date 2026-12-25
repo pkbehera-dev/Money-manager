@@ -29,7 +29,12 @@ import { addAmount, formatINR, toDecimal } from '../utils/currency';
 import { CategoryIcon } from '../utils/icons';
 import { getTransferEndpoints } from '../utils/txDisplay';
 import { parseQuickTransaction } from '../utils/neroEngine';
-import { calculateSafeToday } from '../utils/safeSpend';
+import {
+  calculateSafeToday,
+  getSavedSalaryDay,
+  saveSalaryDay,
+  type ObligationKind,
+} from '../utils/safeSpend';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
 import {
@@ -100,6 +105,10 @@ export function HomeTab({
           : 'Good Night';
 
   const [showAlerts, setShowAlerts] = useState(false);
+  const [showSafeBreakdown, setShowSafeBreakdown] = useState(false);
+  const [salaryDayOverride, setSalaryDayOverride] = useState<number | null>(() =>
+    getSavedSalaryDay()
+  );
   const [confirmLoadSample, setConfirmLoadSample] = useState(false);
   const [privacyMasked, setPrivacyMasked] = useState<boolean>(() => {
     try {
@@ -265,7 +274,10 @@ export function HomeTab({
     accounts,
     recurring,
     investments,
+    goals,
+    categories,
     transactions,
+    salaryDayOverride,
     privacyMasked,
     now,
   });
@@ -506,7 +518,11 @@ export function HomeTab({
 
       {/* Safe Today & Monthly Budget Bar */}
       <div className="space-y-3">
-        <div className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+        <button
+          type="button"
+          onClick={() => setShowSafeBreakdown(true)}
+          className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3 text-left active:scale-[0.98] transition-transform"
+        >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
@@ -525,7 +541,9 @@ export function HomeTab({
                 {safeSpend.daysLeft} day{safeSpend.daysLeft === 1 ? '' : 's'} left
               </p>
               <p className="text-[11px] text-[#78716C]">
-                {safeSpend.horizonSource === 'income' ? 'to next income' : 'to month end'}
+                {safeSpend.horizonSource === 'month_end'
+                  ? 'to month end'
+                  : `to ${safeSpend.horizonLabel}`}
               </p>
             </div>
           </div>
@@ -559,7 +577,7 @@ export function HomeTab({
               ))}
             </div>
           )}
-        </div>
+        </button>
 
         {totalBudgetLimit.greaterThan(0) && (
           <button
@@ -1058,6 +1076,142 @@ export function HomeTab({
             </div>
           </div>
         )}
+      </FormSheet>
+
+      <FormSheet
+        isOpen={showSafeBreakdown}
+        title="Safe Today Breakdown"
+        submitLabel="Done"
+        onClose={() => setShowSafeBreakdown(false)}
+        onSubmit={(e) => {
+          e.preventDefault();
+          setShowSafeBreakdown(false);
+        }}
+      >
+        <div className="space-y-3">
+          {/* Salary Day Selector */}
+          <div className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] p-3.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#1C1917]">Salary / Income Day</p>
+                <p className="text-[11px] text-[#78716C] truncate">{safeSpend.horizonSourceNote}</p>
+              </div>
+              <select
+                value={salaryDayOverride ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value ? Number(e.target.value) : null;
+                  setSalaryDayOverride(val);
+                  saveSalaryDay(val);
+                }}
+                className="min-h-[38px] px-2.5 rounded-xl bg-[#FFFFFF] border border-[#E8E3DC] text-xs font-medium text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+              >
+                <option value="">Auto-detect</option>
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
+                  <option key={day} value={day}>
+                    Day {day}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Exact Calculation Box */}
+          <div className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] divide-y divide-[#E8E3DC] px-3.5 text-xs">
+            <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="text-[#78716C]">Liquid Balance</span>
+              <span className="font-semibold text-[#1C1917] tabular-nums">
+                {maskINR(safeSpend.liquidBalance)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="text-[#78716C]">
+                Reserved Dues &amp; Goals ({safeSpend.upcomingDuesCount})
+              </span>
+              <span className="font-semibold text-[#C2410C] tabular-nums">
+                −{maskINR(safeSpend.upcomingDuesTotal)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="text-[#78716C]">Free Cash</span>
+              <span
+                className={`font-semibold tabular-nums ${
+                  safeSpend.freeCash.isNegative() ? 'text-[#C2410C]' : 'text-[#1C1917]'
+                }`}
+              >
+                {safeSpend.freeCash.isNegative()
+                  ? `−${maskINR(safeSpend.freeCash.abs())}`
+                  : maskINR(safeSpend.freeCash)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="text-[#78716C]">Days to {safeSpend.horizonLabel}</span>
+              <span className="font-semibold text-[#1C1917] tabular-nums">
+                {safeSpend.daysLeft} day{safeSpend.daysLeft === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-3">
+              <span className="font-semibold text-[#1C1917]">Safe Today</span>
+              <span
+                className={`text-sm font-bold tabular-nums ${
+                  safeSpend.shortfall.greaterThan(0) ? 'text-[#C2410C]' : 'text-[#1B4332]'
+                }`}
+              >
+                {maskINR(safeSpend.safeToday)}/day
+              </span>
+            </div>
+          </div>
+
+          {/* Pace Forecast */}
+          {safeSpend.dailyPace.greaterThan(0) && (
+            <div className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] p-3.5 space-y-1 text-xs">
+              <p className="font-semibold text-[#1C1917]">14-Day Pace Forecast</p>
+              <p className="text-[#78716C] tabular-nums">
+                Avg spend: <span className="font-semibold text-[#1C1917]">{maskINR(safeSpend.dailyPace)}/day</span>
+                {safeSpend.runwayDays !== null ? (
+                  <> • Runway: <span className={`font-semibold ${safeSpend.runwayDays < safeSpend.daysLeft ? 'text-[#C2410C]' : 'text-[#15803D]'}`}>{safeSpend.runwayDays}d</span></>
+                ) : null}
+              </p>
+            </div>
+          )}
+
+          {/* Upcoming Obligations List */}
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-[#1C1917]">
+              Reserved Before {safeSpend.horizonLabel}
+            </p>
+            {safeSpend.obligations.length === 0 ? (
+              <div className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] p-3.5 text-xs text-[#78716C]">
+                No upcoming bills, EMIs, credit cards, SIPs, or goal slices before {safeSpend.horizonLabel}.
+              </div>
+            ) : (
+              <div className="rounded-2xl bg-[#FAF8F5] border border-[#E8E3DC] divide-y divide-[#E8E3DC] px-3.5">
+                {safeSpend.obligations.map((o, idx) => {
+                  const kindLabels: Record<ObligationKind, string> = {
+                    emi: 'Loan EMI',
+                    card: 'Credit Card',
+                    bill: 'Bill',
+                    sip: 'SIP',
+                    goal: 'Goal',
+                  };
+                  return (
+                    <div key={`${o.kind}-${o.label}-${idx}`} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-medium text-[#1C1917] truncate">{o.label}</p>
+                        <p className="text-[11px] text-[#78716C]">
+                          {kindLabels[o.kind]}
+                          {o.kind !== 'goal' ? ` • ${o.daysLeft === 0 ? 'Today' : o.daysLeft === 1 ? 'Tomorrow' : `in ${o.daysLeft}d`} (${o.date})` : o.meta ? ` • ${o.meta}` : ''}
+                        </p>
+                      </div>
+                      <span className="font-semibold text-[#C2410C] tabular-nums shrink-0">
+                        {maskINR(o.amount)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       </FormSheet>
 
       <ConfirmDialog

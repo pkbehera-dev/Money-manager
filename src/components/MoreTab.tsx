@@ -8,12 +8,14 @@ import {
   Download,
   Edit2,
   HandCoins,
+  HelpCircle,
   Landmark,
   Percent,
   PieChart,
   Plus,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Tag,
   Trash2,
   TrendingUp,
@@ -51,6 +53,7 @@ import { LoansEmiView } from './LoansEmiView';
 import { RecurringView } from './RecurringView';
 import { InvestmentsView } from './InvestmentsView';
 import { BudgetTab } from './BudgetTab';
+import { HelpFaqView } from './HelpFaqView';
 import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -77,7 +80,9 @@ export type MoreSection =
   | 'loans'
   | 'lent'
   | 'notifications'
-  | 'settings';
+  | 'settings'
+  | 'help'
+  | 'privacy';
 
 interface MoreTabProps {
   accounts: Account[];
@@ -89,6 +94,7 @@ interface MoreTabProps {
   onSelectAccount?: (accountId: number) => void;
 }
 
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.1.0';
 const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'local';
 const LAST_UPDATED_LABEL = (() => {
   if (typeof __BUILD_TIME__ === 'undefined' || !__BUILD_TIME__) return 'Unknown';
@@ -299,6 +305,19 @@ export function MoreTab({
         accounts={accounts}
         categories={categories}
         onBack={() => setSection('menu')}
+      />
+    );
+  }
+
+  if (section === 'help' || section === 'privacy') {
+    return (
+      <HelpFaqView
+        mode={section}
+        appVersion={APP_VERSION}
+        buildCommit={BUILD_COMMIT}
+        lastUpdatedLabel={LAST_UPDATED_LABEL}
+        onBack={() => setSection(section === 'privacy' ? 'help' : 'menu')}
+        onOpenPrivacy={() => setSection('privacy')}
       />
     );
   }
@@ -876,6 +895,8 @@ export function MoreTab({
     { id: 'lent' as const, label: 'Lent & Borrowed', icon: HandCoins },
     { id: 'notifications' as const, label: 'Notifications & Reminders', icon: Bell },
     { id: 'settings' as const, label: 'Settings', icon: Settings },
+    { id: 'help' as const, label: 'Help & FAQ', icon: HelpCircle },
+    { id: 'privacy' as const, label: 'Privacy Policy', icon: ShieldCheck },
   ];
 
   return (
@@ -927,7 +948,7 @@ export function MoreTab({
               </>
             )}
           </div>
-          <span className="font-medium tabular-nums">v1.0.0 ({BUILD_COMMIT})</span>
+          <span className="font-medium tabular-nums">v{APP_VERSION} ({BUILD_COMMIT})</span>
         </div>
         <p className="text-[11px] text-[#78716C] tabular-nums">
           Last updated: {LAST_UPDATED_LABEL}

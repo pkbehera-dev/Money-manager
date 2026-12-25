@@ -112,6 +112,8 @@ function extractSlots(
   const GENERIC_ACC_WORDS = new Set([
     'bank', 'banks', 'account', 'accounts', 'card', 'cards',
     'wallet', 'wallets', 'cash', 'savings', 'saving', 'credit', 'loan', 'loans', 'others',
+    'balance', 'balances', 'money', 'true', 'my', 'total', 'all', 'list',
+    'fund', 'funds', 'personal', 'home', 'car', 'auto', 'gold', 'pay', 'emi', 'emis',
   ]);
   const matchedAccounts = accounts.filter((a) => {
     const fullName = a.name.toLowerCase();
@@ -119,7 +121,7 @@ function extractSlots(
     const words = fullName
       .split(/\s+/)
       .filter((w) => w.length >= 3 && !GENERIC_ACC_WORDS.has(w));
-    return words.some((w) => q.includes(w));
+    return words.some((w) => new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(q));
   });
   const matchedAccount = matchedAccounts[0];
 
@@ -222,15 +224,20 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     }
   }
 
-  // Fast-path 2: Friendly greetings & sign-offs
-  if (/^(good morning|good afternoon|good evening|good night|hi|hello|hey|yo|namaste)\b/.test(q)) {
+  // Fast-path 2: Friendly greetings, small talk & sign-offs
+  if (
+    /^(h+i+|h+e+l+o+|h+e+y+|y+o+|namaste|hola|sup|wassup|good\s+(morning|afternoon|evening|night)|how\s+are\s+you|who\s+are\s+you)\b/.test(
+      q
+    )
+  ) {
     const hr = new Date().getHours();
     const salute =
       hr < 12 ? 'Good morning!' : hr < 17 ? 'Good afternoon!' : hr < 21 ? 'Good evening!' : 'Hello!';
     return {
       title: `${salute} I’m NERO AI`,
-      summary: 'Your offline read-only money assistant. Ask me about balances, spending, budgets, loans, investments, or quick math like "50+89".',
-      suggestions: ['Account list', 'Net worth', 'Am I in a good state?', 'Upcoming bills', 'Investments'],
+      summary:
+        'Your offline read-only money assistant. Ask about balances, cards, investments (FD/EPF/MF), loans, affordability, or quick math like "50+89".',
+      suggestions: ['My balance', 'Account list', 'Net worth', 'Am I in a good state?', 'Investments'],
     };
   }
   if (/^(thanks|thank you|thx|bye|goodbye)\b/.test(q)) {
@@ -298,7 +305,9 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     greeting: 0,
   };
 
-  if (/\b(afford|safe to spend|can i buy)\b/.test(q)) scores.affordability_check += 3;
+  if (/\b(afford|safe to spend|can i buy|buy a|buy an|purchase|want to buy|should i buy)\b/.test(q)) {
+    scores.affordability_check += 5;
+  }
   if (slots.amount && q.includes('afford')) scores.affordability_check += 2;
 
   if (/\b(am i good|good state|doing well|am i okay|how am i doing|overspending|situation|health|score|status)\b/.test(q)) {
@@ -342,14 +351,14 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     q.includes('how much do i have') ||
     q.includes('how much money')
   ) {
-    scores.accounts_list += 5;
+    scores.accounts_list += 7;
   }
 
   if (/\b(income|salary|earned|expense|expenses|spent|spending|cashflow|cash flow)\b/.test(q)) {
     scores.income_expense += 2;
   }
 
-  if (/^(hi|hello|hey|help|yo|namaste)\b/.test(q.trim())) {
+  if (/^(h+i+|h+e+l+o+|h+e+y+|help|y+o+|namaste)\b/.test(q.trim())) {
     scores.greeting += 4;
   }
 
@@ -362,12 +371,28 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
 
   if (/\b(budget|budgets|goal|goals)\b/.test(q)) scores.budgets_goals += 2;
   if (/\b(loan|loans|emi|emis|prepay)\b/.test(q)) scores.loans_emi += 3;
-  if (/\b(invest|investments|mutual|fd|epf|sip)\b/.test(q)) scores.investments += 3;
+  if (/\b(invest|investments|investment|mutual|mutual fund|mf|fd|fds|fixed deposit|epf|pf|provident|sip|sips)\b/.test(q)) {
+    scores.investments += 6;
+  }
 
   const ranked = (Object.entries(scores) as [IntentId, number][]).sort((a, b) => b[1] - a[1]);
   const [bestIntent, bestScore] = ranked[0];
 
   if (bestScore < 2) {
+    const KNOWN_BANKS = [
+      'hdfc', 'icici', 'sbi', 'axis', 'kotak', 'pnb', 'bob', 'canara', 'indusind',
+      'yes bank', 'federal', 'idfc', 'rbl', 'citi', 'amex', 'onecard', 'slice',
+      'jupiter', 'fi', 'au', 'union', 'hsbc', 'standard chartered',
+    ];
+    const missingBank = KNOWN_BANKS.find((b) => new RegExp(`\\b${b}\\b`).test(q));
+    if (missingBank) {
+      return {
+        title: `No "${missingBank.toUpperCase()}" Account Found`,
+        summary: `You don't have an active bank account or card matching "${missingBank.toUpperCase()}" yet.`,
+        suggestions: ['Account list', 'Banks', 'Credit cards'],
+      };
+    }
+
     const smartSuggestions = slots.matchedCategory
       ? [
           `Total ${slots.matchedCategory.name} spend`,
@@ -375,15 +400,15 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
           'Budget & Goals',
         ]
       : [
-          'Account list',
           'My balance',
+          'Account list',
           'Am I in a good state?',
-          'Highest income',
-          'Can I afford ₹2,500?',
+          'Can I afford a laptop?',
+          'Investments',
         ];
     return {
       title: 'Ask NERO AI',
-      summary: 'I can answer questions about your local accounts, spending, budgets, loans, and investments.',
+      summary: 'I couldn’t find a matching account or topic. Try asking about your balances, cards, FD/EPF/MF, loans, or affordability.',
       suggestions: smartSuggestions,
     };
   }
@@ -785,6 +810,94 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
 
   if (bestIntent === 'investments') {
     const activeInv = investments.filter((i) => i.status !== 'closed');
+    const wantFd = /\b(fd|fds|fixed deposit|fixed deposits)\b/.test(q);
+    const wantEpf = /\b(epf|pf|provident)\b/.test(q);
+    const wantMf = /\b(mutual|mutual fund|mutual funds|mf|sip|sips)\b/.test(q);
+    const specificCount = Number(wantFd) + Number(wantEpf) + Number(wantMf);
+
+    if (specificCount === 1) {
+      const targetType: InvestmentRecord['type'] = wantFd
+        ? 'FD'
+        : wantEpf
+          ? 'EPF'
+          : 'Mutual Fund';
+      const filtered = activeInv.filter((i) => i.type === targetType);
+
+      if (filtered.length === 0) {
+        return {
+          title: `No ${targetType} Found`,
+          summary: `You don't have any active ${targetType} investments tracked right now.`,
+          suggestions: ['Investments', 'Net worth', 'Account list'],
+        };
+      }
+
+      if (targetType === 'EPF') {
+        const totalEpf = filtered.reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
+        return {
+          title: `EPF Balance (${filtered.length})`,
+          summary: `Total active EPF balance: ${formatINR(totalEpf)}.`,
+          metrics: [
+            { label: 'Total EPF', value: formatINR(totalEpf), tone: 'emerald' },
+            ...filtered.flatMap((i) => {
+              const rows: NeroMetric[] = [
+                { label: i.name, value: formatINR(i.currentValue), tone: 'emerald' },
+              ];
+              if (i.monthlyEmployee && toDecimal(i.monthlyEmployee).greaterThan(0)) {
+                rows.push({
+                  label: `Monthly Contribution`,
+                  value: `${formatINR(i.monthlyEmployee)}${i.monthlyEmployer && toDecimal(i.monthlyEmployer).greaterThan(0) ? ` + ${formatINR(i.monthlyEmployer)} emp` : ''}`,
+                });
+              }
+              return rows;
+            }),
+          ],
+          suggestions: ['Investments', 'FD', 'Mutual Funds'],
+        };
+      }
+
+      if (targetType === 'FD') {
+        const totalFdCur = filtered.reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
+        const totalFdMat = filtered.reduce(
+          (s, i) => s.plus(toDecimal(i.maturityValue || i.currentValue)),
+          new Decimal(0)
+        );
+        return {
+          title: `Fixed Deposits (${filtered.length})`,
+          summary: `Current value: ${formatINR(totalFdCur)} • Maturity value: ${formatINR(totalFdMat)}.`,
+          metrics: filtered.map((i) => ({
+            label: `${i.name}${i.interestRate ? ` (${i.interestRate}%)` : ''}${i.maturityDate ? ` • Matures ${i.maturityDate}` : ''}`,
+            value: formatINR(i.currentValue),
+            tone: 'emerald' as const,
+          })),
+          suggestions: ['Investments', 'EPF', 'Mutual Funds'],
+        };
+      }
+
+      // Mutual Funds / SIPs
+      const mfInv = filtered.reduce((s, i) => s.plus(toDecimal(i.investedAmount)), new Decimal(0));
+      const mfCur = filtered.reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
+      const mfGain = mfCur.minus(mfInv);
+      return {
+        title: `Mutual Funds (${filtered.length})`,
+        summary: `Invested: ${formatINR(mfInv)} • Gain/Loss: ${mfGain.isNegative() ? '-' : '+'}${formatINR(mfGain.abs())}.`,
+        metrics: [
+          { label: 'Current Value', value: formatINR(mfCur), tone: 'emerald' },
+          { label: 'Total Invested', value: formatINR(mfInv) },
+          {
+            label: 'Gain / Loss',
+            value: `${mfGain.isNegative() ? '-' : '+'}${formatINR(mfGain.abs())}`,
+            tone: mfGain.isNegative() ? 'terracotta' : 'emerald',
+          },
+          ...filtered.map((i) => ({
+            label: `${i.name}${i.mfMode === 'SIP' && i.monthlySipAmount ? ` (SIP ${formatINR(i.monthlySipAmount)})` : ''}`,
+            value: formatINR(i.currentValue),
+            tone: 'default' as const,
+          })),
+        ],
+        suggestions: ['Investments', 'FD', 'EPF'],
+      };
+    }
+
     const totalInv = activeInv.reduce((s, i) => s.plus(toDecimal(i.investedAmount)), new Decimal(0));
     const totalCur = activeInv.reduce((s, i) => s.plus(toDecimal(i.currentValue)), new Decimal(0));
     const gain = totalCur.minus(totalInv);
@@ -804,6 +917,7 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
           tone: 'default' as const,
         })),
       ],
+      suggestions: ['Mutual Funds', 'FD', 'EPF'],
     };
   }
 

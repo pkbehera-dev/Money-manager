@@ -76,6 +76,16 @@ export type RecurringFrequency = 'Daily' | 'Weekly' | 'Monthly' | 'Quarterly' | 
 export type InvestmentType = 'Mutual Fund' | 'FD' | 'EPF';
 export type CompoundingFrequency = 'Quarterly' | 'Monthly' | 'Half-Yearly' | 'Yearly';
 
+export interface EpfHistoryEntry {
+  date: string; // YYYY-MM-DD
+  total: string;
+  employee: string;
+  employer: string;
+  totalDelta?: string;
+  kind: 'initial' | 'balance' | 'shares' | 'both';
+  updatedAt: number;
+}
+
 export interface InvestmentRecord {
   id?: number;
   type: InvestmentType;
@@ -102,6 +112,7 @@ export interface InvestmentRecord {
   // EPF fields
   monthlyEmployee?: string;
   monthlyEmployer?: string;
+  epfHistory?: EpfHistoryEntry[];
   // Shared
   sourceAccountId?: number;
   createdAt: number;

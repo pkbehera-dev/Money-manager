@@ -9,6 +9,7 @@ import {
   withdrawMutualFundAtomic,
   type Account,
   type CompoundingFrequency,
+  type EpfHistoryEntry,
   type InvestmentRecord,
   type InvestmentType,
 } from '../db/schema';
@@ -215,6 +216,49 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
               monthlyEmployer: monthlyEmployer ? toDecimal(monthlyEmployer).toFixed(2) : '0.00',
             }),
     };
+
+    if (activeTab === 'EPF') {
+      const nextTotal = toDecimal(curVal);
+      const nextEmp = toDecimal(monthlyEmployee || '0');
+      const nextEr = toDecimal(monthlyEmployer || '0');
+      const entryDate = balanceAsOf || new Date().toISOString().slice(0, 10);
+
+      if (editingInv?.id) {
+        const prevHistory = editingInv.epfHistory ?? [];
+        const prevTotal = toDecimal(editingInv.currentValue || '0');
+        const prevEmp = toDecimal(editingInv.monthlyEmployee || '0');
+        const prevEr = toDecimal(editingInv.monthlyEmployer || '0');
+        const totalChanged = !nextTotal.equals(prevTotal);
+        const sharesChanged = !nextEmp.equals(prevEmp) || !nextEr.equals(prevEr);
+
+        if (totalChanged || sharesChanged) {
+          const entry: EpfHistoryEntry = {
+            date: entryDate,
+            total: nextTotal.toFixed(2),
+            employee: nextEmp.toFixed(2),
+            employer: nextEr.toFixed(2),
+            totalDelta: totalChanged ? nextTotal.minus(prevTotal).toFixed(2) : '0.00',
+            kind: totalChanged && sharesChanged ? 'both' : totalChanged ? 'balance' : 'shares',
+            updatedAt: Date.now(),
+          };
+          payload.epfHistory = [entry, ...prevHistory].slice(0, 5);
+        } else {
+          payload.epfHistory = prevHistory;
+        }
+      } else {
+        payload.epfHistory = [
+          {
+            date: entryDate,
+            total: nextTotal.toFixed(2),
+            employee: nextEmp.toFixed(2),
+            employer: nextEr.toFixed(2),
+            totalDelta: '0.00',
+            kind: 'initial',
+            updatedAt: Date.now(),
+          },
+        ];
+      }
+    }
 
     if (editingInv?.id) {
       await db.investments.update(editingInv.id, { ...payload, updatedAt: Date.now() });
@@ -434,44 +478,101 @@ export function InvestmentsView({ accounts, onBack }: InvestmentsViewProps) {
                   )}
                 </div>
 
-                <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4">
-                  <h2 className="text-sm font-semibold text-[#1C1917] mb-3">
-                    Related Transactions ({relatedTx.length})
-                  </h2>
-                  {relatedTx.length === 0 ? (
-                    <p className="text-xs text-[#78716C] text-center py-6">
-                      No transactions recorded for this investment yet.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-[#E8E3DC]">
-                      {relatedTx.map((tx) => {
-                        const acc = accMap.get(tx.accountId);
-                        const isOut = tx.externalDir === 'out' || /withdrawal|principal/i.test(tx.note ?? '');
-                        return (
-                          <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-[#1C1917] truncate">
-                                {tx.note || (isOut ? 'Withdrawal' : 'Contribution')}
-                              </p>
-                              <p className="text-xs text-[#78716C] truncate">
-                                {tx.date}
-                                {acc ? ` • ${acc.name}` : ''}
+                {previewInv.type === 'EPF' ? (
+                  <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4">
+                    <h2 className="text-sm font-semibold text-[#1C1917] mb-3">
+                      Balance History (Last 5)
+                    </h2>
+                    {(!previewInv.epfHistory || previewInv.epfHistory.length === 0) ? (
+                      <p className="text-xs text-[#78716C] text-center py-6">
+                        No edit history yet. Update this EPF balance to track your last 5 changes.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#E8E3DC]">
+                        {previewInv.epfHistory.slice(0, 5).map((h, idx) => {
+                          const delta = toDecimal(h.totalDelta ?? '0');
+                          const badgeLabel =
+                            h.kind === 'initial'
+                              ? 'Initial balance'
+                              : h.kind === 'balance'
+                                ? 'Balance updated'
+                                : h.kind === 'shares'
+                                  ? 'Shares updated'
+                                  : 'Balance & shares';
+                          return (
+                            <div key={`${h.updatedAt}-${idx}`} className="py-3 space-y-1">
+                              <div className="flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-[#1C1917]">{badgeLabel}</p>
+                                  <p className="text-[11px] text-[#78716C]">{h.date}</p>
+                                </div>
+                                <div className="text-right shrink-0 tabular-nums">
+                                  <p className="text-sm font-semibold text-[#1C1917]">
+                                    {formatINR(h.total)}
+                                  </p>
+                                  {h.kind !== 'initial' && !delta.isZero() && (
+                                    <p
+                                      className={`text-[11px] font-medium ${
+                                        delta.isNegative() ? 'text-[#C2410C]' : 'text-[#15803D]'
+                                      }`}
+                                    >
+                                      {delta.isNegative() ? '−' : '+'}
+                                      {formatINR(delta.abs())}
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                              <p className="text-[11px] text-[#78716C] tabular-nums">
+                                {h.kind === 'balance'
+                                  ? 'Monthly shares unchanged'
+                                  : `My share: ${formatINR(h.employee)} • Employer: ${formatINR(h.employer)}`}
                               </p>
                             </div>
-                            <p
-                              className={`text-sm font-semibold shrink-0 tabular-nums ${
-                                isOut ? 'text-[#C2410C]' : 'text-[#15803D]'
-                              }`}
-                            >
-                              {isOut ? '-' : '+'}
-                              {formatINR(tx.amount)}
-                            </p>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4">
+                    <h2 className="text-sm font-semibold text-[#1C1917] mb-3">
+                      Related Transactions ({relatedTx.length})
+                    </h2>
+                    {relatedTx.length === 0 ? (
+                      <p className="text-xs text-[#78716C] text-center py-6">
+                        No transactions recorded for this investment yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#E8E3DC]">
+                        {relatedTx.map((tx) => {
+                          const acc = accMap.get(tx.accountId);
+                          const isOut = tx.externalDir === 'out' || /withdrawal|principal/i.test(tx.note ?? '');
+                          return (
+                            <div key={tx.id} className="py-3 flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-[#1C1917] truncate">
+                                  {tx.note || (isOut ? 'Withdrawal' : 'Contribution')}
+                                </p>
+                                <p className="text-xs text-[#78716C] truncate">
+                                  {tx.date}
+                                  {acc ? ` • ${acc.name}` : ''}
+                                </p>
+                              </div>
+                              <p
+                                className={`text-sm font-semibold shrink-0 tabular-nums ${
+                                  isOut ? 'text-[#C2410C]' : 'text-[#15803D]'
+                                }`}
+                              >
+                                {isOut ? '-' : '+'}
+                                {formatINR(tx.amount)}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             );
           })()}
