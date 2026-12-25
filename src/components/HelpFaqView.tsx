@@ -55,8 +55,8 @@ const FAQ_ITEMS = [
     a: 'Go to More → Settings → Export Backup (JSON). On your new device, use Import Backup and inspect the Now | File | Diff preview before choosing Merge or Replace.',
   },
   {
-    q: 'How do app updates work when installed as a PWA?',
-    a: 'The app caches assets offline and checks for updates automatically when reopened. You can also check manually or force-refresh anytime under More → Settings → App Update.',
+    q: 'How do I get newer versions of the app?',
+    a: 'Go to More → Settings → Check GitHub Releases to download the latest Android APK. Installing the update keeps all your local data safely on this device.',
   },
 ];
 
@@ -135,9 +135,9 @@ export function HelpFaqView({
           </section>
 
           <section className="space-y-1">
-            <h2 className="text-sm font-semibold text-[#1C1917]">6. Hosting &amp; Network Requests</h2>
+            <h2 className="text-sm font-semibold text-[#1C1917]">6. Offline Operation</h2>
             <p className="text-[#78716C]">
-              Static app files (HTML, CSS, JavaScript, icons) are served by Cloudflare Pages so the app can load and update offline via a Service Worker. No personal financial records are included in those requests.
+              All app code and assets are bundled directly inside the Android application so it operates fully offline. No personal financial records are ever transmitted over the network.
             </p>
           </section>
 

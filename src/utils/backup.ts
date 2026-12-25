@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import {
   db,
   SCHEMA_VERSION,
@@ -72,14 +75,32 @@ export async function exportBackupJSON(): Promise<BackupPayload> {
   };
 }
 
-export function downloadBackupFile(payload: BackupPayload): void {
+export async function downloadBackupFile(payload: BackupPayload): Promise<void> {
   const json = JSON.stringify(payload, null, 2);
+  const datePart = new Date().toISOString().slice(0, 10);
+  const fileName = `money-manager-backup-${datePart}.json`;
+
+  if (Capacitor.isNativePlatform()) {
+    const written = await Filesystem.writeFile({
+      path: fileName,
+      data: json,
+      directory: Directory.Cache,
+      encoding: Encoding.UTF8,
+    });
+    await Share.share({
+      title: 'Money Manager Backup',
+      text: `Backup exported on ${datePart}`,
+      url: written.uri,
+      dialogTitle: 'Save or share backup JSON',
+    });
+    return;
+  }
+
   const blob = new Blob([json], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const datePart = new Date().toISOString().slice(0, 10);
   a.href = url;
-  a.download = `money-manager-backup-${datePart}.json`;
+  a.download = fileName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

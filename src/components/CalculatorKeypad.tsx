@@ -1,10 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import Decimal from 'decimal.js';
 import { Delete } from 'lucide-react';
 import { formatINR } from '../utils/currency';
 
 function haptic(pattern: number | number[] = 10): void {
   try {
+    if (Capacitor.isNativePlatform()) {
+      void Haptics.impact({
+        style: Array.isArray(pattern) ? ImpactStyle.Medium : ImpactStyle.Light,
+      }).catch(() => {});
+      return;
+    }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(pattern);
     }

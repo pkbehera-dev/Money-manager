@@ -7,13 +7,15 @@ import {
   ChevronRight,
   Download,
   Edit2,
+  ExternalLink,
+  Fingerprint,
   HandCoins,
   HelpCircle,
   Landmark,
+  Lock,
   Percent,
   PieChart,
   Plus,
-  RefreshCw,
   Settings,
   ShieldCheck,
   Tag,
@@ -58,17 +60,22 @@ import { FormSheet } from './FormSheet';
 import { AmountInput } from './AmountInput';
 import { ConfirmDialog } from './ConfirmDialog';
 import {
+  clearPinLock,
+  hasPinLock,
+  isBiometricAvailable,
+  isBiometricEnabled,
+  savePinLock,
+  setBiometricEnabled,
+} from './AppLockGate';
+import { requestNativeNotificationPermission, syncNativeReminderNotification } from '../utils/nativeNotifications';
+import {
   getAlertPreferences,
   getLastBackupInfo,
   markBackupCompleted,
   saveAlertPreferences,
+  scanAllAlerts,
   type AlertPreferences,
 } from '../utils/alerts';
-import {
-  checkForAppUpdate,
-  forceRefreshApp,
-  type UpdateCheckResult,
-} from '../utils/pwaUpdate';
 
 export type MoreSection =
   | 'menu'
@@ -122,9 +129,6 @@ export function MoreTab({
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [refreshingApp, setRefreshingApp] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
 
   useEffect(() => {
     setSectionState(initialSection);
@@ -133,24 +137,6 @@ export function MoreTab({
   const setSection = (next: MoreSection) => {
     setSectionState(next);
     onSectionChange?.(next);
-  };
-
-  const handleCheckUpdate = async () => {
-    setCheckingUpdate(true);
-    setUpdateResult(null);
-    const result = await checkForAppUpdate();
-    setUpdateResult(result);
-    setCheckingUpdate(false);
-  };
-
-  const handleForceRefresh = async () => {
-    setRefreshingApp(true);
-    setUpdateResult(null);
-    const result = await forceRefreshApp();
-    if (result.status !== 'updated') {
-      setUpdateResult(result);
-      setRefreshingApp(false);
-    }
   };
 
   // Category form state
@@ -168,6 +154,10 @@ export function MoreTab({
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmErase, setConfirmErase] = useState(false);
   const [confirmLoadSample, setConfirmLoadSample] = useState(false);
+  const [pinEnabled, setPinEnabled] = useState<boolean>(() => hasPinLock());
+  const [biometricEnabled, setBiometricEnabledState] = useState<boolean>(() => isBiometricEnabled());
+  const [pinInput, setPinInput] = useState('');
+  const [showPinSheet, setShowPinSheet] = useState(false);
   const [alertPrefs, setAlertPrefs] = useState<AlertPreferences>(() => getAlertPreferences());
   const [backupTick, setBackupTick] = useState(0);
   const backupInfo = getLastBackupInfo();
@@ -225,7 +215,7 @@ export function MoreTab({
     setErrorMsg('');
     setStatusMsg('');
     const payload = await exportBackupJSON();
-    downloadBackupFile(payload);
+    await downloadBackupFile(payload);
     markBackupCompleted();
     setStatusMsg('Backup exported successfully.');
   };
@@ -632,13 +622,161 @@ export function MoreTab({
           </span>
         </div>
 
-        {/* App Update */}
+        {/* App Lock (4-digit PIN) */}
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332] shrink-0">
+              <Lock size={17} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[#1C1917]">App Lock (PIN)</p>
+              <p className="text-xs text-[#78716C]">
+                {pinEnabled ? '4-digit PIN active on launch & resume' : 'Protect your finances with a PIN'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (pinEnabled) {
+                clearPinLock();
+                setBiometricEnabled(false);
+                setBiometricEnabledState(false);
+                setPinEnabled(false);
+                setStatusMsg('App Lock disabled.');
+              } else {
+                setPinInput('');
+                setShowPinSheet(true);
+              }
+            }}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
+              pinEnabled
+                ? 'bg-[#FFF7ED] border-[#C2410C]/25 text-[#C2410C]'
+                : 'bg-[#1B4332] border-[#1B4332] text-[#FAF8F5]'
+            }`}
+          >
+            {pinEnabled ? 'Disable' : 'Enable'}
+          </button>
+        </div>
+
+        {/* Fingerprint / Biometric Unlock (visible when PIN lock is active) */}
+        {pinEnabled && (
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#ECFDF5] border border-[#15803D]/20 flex items-center justify-center text-[#15803D] shrink-0">
+                <Fingerprint size={17} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[#1C1917]">Fingerprint Unlock</p>
+                <p className="text-xs text-[#78716C]">
+                  Use biometrics on Android (PIN stays as backup).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (biometricEnabled) {
+                  setBiometricEnabled(false);
+                  setBiometricEnabledState(false);
+                  setStatusMsg('Fingerprint unlock disabled.');
+                  return;
+                }
+                const available = await isBiometricAvailable();
+                if (!available) {
+                  setErrorMsg('No fingerprint or biometric sensor available on this device.');
+                  return;
+                }
+                setBiometricEnabled(true);
+                setBiometricEnabledState(true);
+                setErrorMsg('');
+                setStatusMsg('Fingerprint unlock enabled.');
+              }}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
+                biometricEnabled
+                  ? 'bg-[#ECFDF5] border-[#15803D]/25 text-[#15803D]'
+                  : 'bg-[#F4F0EA] border-[#E8E3DC] text-[#78716C]'
+              }`}
+            >
+              {biometricEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+        )}
+
+        {/* Daily Morning Reminder (Android Local Notifications) */}
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-[#1C1917]">Daily 9 AM Reminder</p>
+            <p className="text-xs text-[#78716C]">
+              Offline Android notification for upcoming EMIs &amp; bills.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              const nextEnabled = !alertPrefs.browserAlertsEnabled;
+              if (nextEnabled) {
+                await requestNativeNotificationPermission();
+              }
+              const nextPrefs = { ...alertPrefs, browserAlertsEnabled: nextEnabled };
+              saveAlertPreferences(nextPrefs);
+              setAlertPrefs(nextPrefs);
+              const alerts = await scanAllAlerts();
+              await syncNativeReminderNotification(alerts, nextEnabled);
+              setStatusMsg(nextEnabled ? 'Daily reminder enabled.' : 'Daily reminder disabled.');
+            }}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
+              alertPrefs.browserAlertsEnabled
+                ? 'bg-[#ECFDF5] border-[#15803D]/25 text-[#15803D]'
+                : 'bg-[#F4F0EA] border-[#E8E3DC] text-[#78716C]'
+            }`}
+          >
+            {alertPrefs.browserAlertsEnabled ? 'On' : 'Off'}
+          </button>
+        </div>
+
+        <FormSheet
+          isOpen={showPinSheet}
+          title="Set 4-Digit PIN"
+          submitLabel="Save PIN"
+          onClose={() => setShowPinSheet(false)}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!/^\d{4}$/.test(pinInput)) {
+              setErrorMsg('PIN must be exactly 4 digits.');
+              return;
+            }
+            await savePinLock(pinInput);
+            setPinEnabled(true);
+            setShowPinSheet(false);
+            setPinInput('');
+            setErrorMsg('');
+            setStatusMsg('App Lock PIN enabled.');
+          }}
+        >
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-[#78716C]">
+              Enter a 4-digit PIN
+            </label>
+            <input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder="••••"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-center text-lg font-bold tracking-[0.5em] text-[#1C1917] focus:outline-none focus:border-[#1B4332]"
+            />
+          </div>
+        </FormSheet>
+
+        {/* App Version & Releases */}
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="text-sm font-semibold text-[#1C1917]">App Update</p>
+              <p className="text-sm font-semibold text-[#1C1917]">App Version</p>
               <p className="text-xs text-[#78716C] tabular-nums">
-                v1.0.0 ({BUILD_COMMIT}) • Last updated: {LAST_UPDATED_LABEL}
+                v{APP_VERSION} ({BUILD_COMMIT}) • Built: {LAST_UPDATED_LABEL}
               </p>
             </div>
             <span
@@ -652,41 +790,19 @@ export function MoreTab({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={checkingUpdate || refreshingApp}
-              onClick={() => void handleCheckUpdate()}
-              className="min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 disabled:opacity-60 text-[#FAF8F5] text-xs font-semibold active:scale-[0.98] transition"
-            >
-              <RefreshCw size={15} className={checkingUpdate ? 'animate-spin' : ''} />
-              {checkingUpdate ? 'Checking...' : 'Check for Update'}
-            </button>
-            <button
-              type="button"
-              disabled={checkingUpdate || refreshingApp}
-              onClick={() => void handleForceRefresh()}
-              className="min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#F4F0EA] hover:bg-[#E8E3DC]/60 disabled:opacity-60 border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold active:scale-[0.98] transition"
-            >
-              {refreshingApp ? 'Refreshing...' : 'Force Reload App'}
-            </button>
-          </div>
+          <a
+            href="https://github.com/pkbehera-dev/Money-manager/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[44px] w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold active:scale-[0.98] transition"
+          >
+            <span>Check GitHub Releases</span>
+            <ExternalLink size={14} />
+          </a>
 
           <p className="text-[11px] text-[#78716C]">
-            Updates refresh app files only — your accounts, transactions, and settings stay safely stored on this device.
+            This app runs 100% offline. Installing a newer APK update keeps all your local data safely on this device.
           </p>
-
-          {updateResult && (
-            <p
-              className={`text-xs rounded-lg px-3 py-2 border ${
-                updateResult.status === 'error' || updateResult.status === 'offline'
-                  ? 'text-[#C2410C] bg-[#FFF7ED] border-[#C2410C]/20'
-                  : 'text-[#15803D] bg-[#ECFDF5] border-[#15803D]/20'
-              }`}
-            >
-              {updateResult.message}
-            </p>
-          )}
         </div>
 
         {/* Backup & Restore */}

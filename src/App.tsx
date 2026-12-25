@@ -5,6 +5,9 @@ import { db, ensureSystemCategories, requestPersistentStorage, type TransactionR
 import { HomeTab } from './components/HomeTab';
 import { TransactionsTab } from './components/TransactionsTab';
 import { UndoToastHost } from './components/UndoToast';
+import { AppLockGate, hasPinLock } from './components/AppLockGate';
+import { scanAllAlerts, getAlertPreferences } from './utils/alerts';
+import { syncNativeReminderNotification } from './utils/nativeNotifications';
 import type { MoreSection } from './components/MoreTab';
 import type { AlertActionType } from './utils/alerts';
 
@@ -56,6 +59,31 @@ export function App() {
   const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
   const [edgeSwipePx, setEdgeSwipePx] = useState(0);
+  const [isLocked, setIsLocked] = useState<boolean>(() => hasPinLock());
+  const hiddenAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        if (hasPinLock() && hiddenAtRef.current && Date.now() - hiddenAtRef.current > 30000) {
+          setIsLocked(true);
+        }
+        hiddenAtRef.current = null;
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  useEffect(() => {
+    const prefs = getAlertPreferences();
+    if (!prefs.browserAlertsEnabled) return;
+    scanAllAlerts()
+      .then((alerts) => syncNativeReminderNotification(alerts, true))
+      .catch(() => {});
+  }, []);
 
   const navRef = useRef<NavSnapshot>(ROOT_NAV);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -336,6 +364,7 @@ export function App() {
       </nav>
 
       <UndoToastHost />
+      {isLocked && <AppLockGate onUnlock={() => setIsLocked(false)} />}
 
       <Suspense fallback={null}>
         <TransactionModal
