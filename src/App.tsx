@@ -1,31 +1,24 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Capacitor } from '@capacitor/core';
+import { Keyboard } from '@capacitor/keyboard';
+import { SplashScreen } from '@capacitor/splash-screen';
 import { ArrowLeftRight, BarChart3, ChevronLeft, Home, MoreHorizontal, Sparkles } from 'lucide-react';
 import { db, ensureSystemCategories, requestPersistentStorage, type TransactionRecord } from './db/schema';
 import { HomeTab } from './components/HomeTab';
 import { TransactionsTab } from './components/TransactionsTab';
+import { InsightsView } from './components/InsightsView';
+import { MoreTab, type MoreSection } from './components/MoreTab';
+import { NeroAiTab } from './components/NeroAiTab';
+import { TransactionModal } from './components/TransactionModal';
+import { AccountDetailView } from './components/AccountDetailView';
 import { UndoToastHost } from './components/UndoToast';
 import { AppLockGate, hasPinLock } from './components/AppLockGate';
 import { scanAllAlerts, getAlertPreferences } from './utils/alerts';
 import { syncNativeReminderNotification } from './utils/nativeNotifications';
-import type { MoreSection } from './components/MoreTab';
+import { hapticTap } from './utils/haptics';
+import { runTopBackHandler } from './utils/backStack';
 import type { AlertActionType } from './utils/alerts';
-
-const InsightsView = lazy(() =>
-  import('./components/InsightsView').then((m) => ({ default: m.InsightsView }))
-);
-const MoreTab = lazy(() =>
-  import('./components/MoreTab').then((m) => ({ default: m.MoreTab }))
-);
-const NeroAiTab = lazy(() =>
-  import('./components/NeroAiTab').then((m) => ({ default: m.NeroAiTab }))
-);
-const TransactionModal = lazy(() =>
-  import('./components/TransactionModal').then((m) => ({ default: m.TransactionModal }))
-);
-const AccountDetailView = lazy(() =>
-  import('./components/AccountDetailView').then((m) => ({ default: m.AccountDetailView }))
-);
 
 type TabId = 'home' | 'transactions' | 'nero' | 'insights' | 'more';
 
@@ -59,8 +52,42 @@ export function App() {
   const [editingTx, setEditingTx] = useState<TransactionRecord | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
   const [edgeSwipePx, setEdgeSwipePx] = useState(0);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [isLocked, setIsLocked] = useState<boolean>(() => hasPinLock());
   const hiddenAtRef = useRef<number | null>(null);
+  const splashHiddenRef = useRef(false);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let cancelled = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+    const onShow = () => {
+      if (cancelled) return;
+      setKeyboardOpen(true);
+      window.dispatchEvent(new CustomEvent('mm-keyboard-open', { detail: true }));
+    };
+    const onHide = () => {
+      if (cancelled) return;
+      setKeyboardOpen(false);
+      window.dispatchEvent(new CustomEvent('mm-keyboard-open', { detail: false }));
+    };
+    void Promise.all([
+      Keyboard.addListener('keyboardWillShow', onShow),
+      Keyboard.addListener('keyboardDidShow', onShow),
+      Keyboard.addListener('keyboardWillHide', onHide),
+      Keyboard.addListener('keyboardDidHide', onHide),
+    ]).then((list) => {
+      if (cancelled) {
+        for (const h of list) void h.remove().catch(() => {});
+      } else {
+        handles.push(...list);
+      }
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      for (const h of handles) void h.remove().catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     const onVis = () => {
@@ -115,6 +142,7 @@ export function App() {
     activeTab !== 'home';
 
   const handleBack = useCallback(() => {
+    if (runTopBackHandler()) return;
     const cur = navRef.current;
     if (cur.txModalOpen) {
       if (window.history.state?.mmNav) {
@@ -170,10 +198,29 @@ export function App() {
     void ensureSystemCategories();
   }, []);
 
-  const accounts = useLiveQuery(() => db.accounts.toArray(), [], []);
-  const categories = useLiveQuery(() => db.categories.toArray(), [], []);
-  const transactions = useLiveQuery(() => db.transactions.toArray(), [], []);
-  const budgets = useLiveQuery(() => db.budgets.toArray(), [], []);
+  const accounts = useLiveQuery(() => db.accounts.toArray(), [], undefined);
+  const categories = useLiveQuery(() => db.categories.toArray(), [], undefined);
+  const transactions = useLiveQuery(() => db.transactions.toArray(), [], undefined);
+  const budgets = useLiveQuery(() => db.budgets.toArray(), [], undefined);
+  const dbReady =
+    accounts !== undefined &&
+    categories !== undefined &&
+    transactions !== undefined &&
+    budgets !== undefined;
+
+  useEffect(() => {
+    if (dbReady && !splashHiddenRef.current) {
+      splashHiddenRef.current = true;
+      if (Capacitor.isNativePlatform()) {
+        void SplashScreen.hide({ fadeOutDuration: 180 }).catch(() => {});
+      }
+    }
+  }, [dbReady]);
+
+  const safeAccounts = accounts ?? [];
+  const safeCategories = categories ?? [];
+  const safeTransactions = transactions ?? [];
+  const safeBudgets = budgets ?? [];
 
   const openAddTx = () => {
     setEditingTx(null);
@@ -255,80 +302,90 @@ export function App() {
       )}
 
       <main className="mx-auto max-w-lg px-4 pt-6">
-        <Suspense
-          fallback={
-            <div className="py-12 text-center text-xs text-[#78716C]">Loading...</div>
-          }
-        >
-        {activeTab === 'home' && selectedAccountId !== null && accounts.find((a) => a.id === selectedAccountId) ? (
+        {activeTab === 'home' && selectedAccountId !== null && safeAccounts.find((a) => a.id === selectedAccountId) ? (
           <AccountDetailView
-            account={accounts.find((a) => a.id === selectedAccountId)!}
-            accounts={accounts}
-            categories={categories}
-            transactions={transactions}
+            account={safeAccounts.find((a) => a.id === selectedAccountId)!}
+            accounts={safeAccounts}
+            categories={safeCategories}
+            transactions={safeTransactions}
             onBack={handleBack}
             onAddTransaction={openAddTx}
           />
         ) : activeTab === 'home' && (
-          <HomeTab
-            accounts={accounts}
-            categories={categories}
-            transactions={transactions}
-            onOpenAddTx={openAddTx}
-            onGoToAccounts={() => goToMoreSection('accounts')}
-            onGoToTransactions={() => pushNav({ tab: 'transactions', selectedAccountId: null })}
-            onGoToBudgets={() => goToMoreSection('budgets')}
-            onSelectAccount={(id) => pushNav({ tab: 'home', selectedAccountId: id })}
-            onNavigateAlertAction={handleAlertAction}
-          />
+          <div key="tab-home" className="animate-tab-in">
+            <HomeTab
+              accounts={safeAccounts}
+              categories={safeCategories}
+              transactions={safeTransactions}
+              onOpenAddTx={openAddTx}
+              onGoToAccounts={() => goToMoreSection('accounts')}
+              onGoToTransactions={() => pushNav({ tab: 'transactions', selectedAccountId: null })}
+              onGoToBudgets={() => goToMoreSection('budgets')}
+              onSelectAccount={(id) => pushNav({ tab: 'home', selectedAccountId: id })}
+              onNavigateAlertAction={handleAlertAction}
+            />
+          </div>
         )}
 
         {activeTab === 'transactions' && (
-          <TransactionsTab
-            accounts={accounts}
-            categories={categories}
-            transactions={transactions}
-            onOpenAddTx={openAddTx}
-            onEditTx={openEditTx}
-          />
+          <div key="tab-transactions" className="animate-tab-in">
+            <TransactionsTab
+              accounts={safeAccounts}
+              categories={safeCategories}
+              transactions={safeTransactions}
+              onOpenAddTx={openAddTx}
+              onEditTx={openEditTx}
+            />
+          </div>
         )}
 
-        {activeTab === 'nero' && <NeroAiTab />}
+        {activeTab === 'nero' && (
+          <div key="tab-nero" className="animate-fade-in">
+            <NeroAiTab />
+          </div>
+        )}
 
         {activeTab === 'insights' && (
-          <InsightsView
-            accounts={accounts}
-            categories={categories}
-            transactions={transactions}
-            onBack={handleBack}
-          />
+          <div key="tab-insights" className="animate-tab-in">
+            <InsightsView
+              accounts={safeAccounts}
+              categories={safeCategories}
+              transactions={safeTransactions}
+              onBack={handleBack}
+            />
+          </div>
         )}
 
         {activeTab === 'more' && (
-          <MoreTab
-            accounts={accounts}
-            categories={categories}
-            transactions={transactions}
-            budgets={budgets}
-            initialSection={moreSection}
-            onSectionChange={(next) => {
-              if (next === 'menu') {
-                handleBack();
-              } else {
-                pushNav({ tab: 'more', moreSection: next, selectedAccountId: null });
-              }
-            }}
-            onSelectAccount={(id) => {
-              pushNav({ tab: 'home', selectedAccountId: id });
-            }}
-          />
+          <div
+            key={`tab-more-${moreSection}`}
+            className={moreSection === 'menu' ? 'animate-tab-in' : 'animate-view-push'}
+          >
+            <MoreTab
+              accounts={safeAccounts}
+              categories={safeCategories}
+              transactions={safeTransactions}
+              budgets={safeBudgets}
+              initialSection={moreSection}
+              onSectionChange={(next) => {
+                if (next === 'menu') {
+                  handleBack();
+                } else {
+                  pushNav({ tab: 'more', moreSection: next, selectedAccountId: null });
+                }
+              }}
+              onSelectAccount={(id) => {
+                pushNav({ tab: 'home', selectedAccountId: id });
+              }}
+            />
+          </div>
         )}
-        </Suspense>
       </main>
 
-      {/* Fixed Bottom Navigation Bar */}
+      {/* Fixed Bottom Navigation Bar (Material 3 Pill Style — hides when soft keyboard opens) */}
+      {!keyboardOpen && (
       <nav className="fixed bottom-0 inset-x-0 z-40 bg-[#FFFFFF]/95 backdrop-blur-md border-t border-[#E8E3DC] pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto max-w-lg grid grid-cols-5 h-16">
+        <div className="mx-auto max-w-lg grid grid-cols-5 h-[68px]">
           {(
             [
               { id: 'home', label: 'Home', icon: Home },
@@ -345,43 +402,51 @@ export function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => {
+                  if (activeTab !== tab.id || (tab.id === 'more' && moreSection !== 'menu')) {
+                    hapticTap();
+                  }
                   if (tab.id === 'more') {
                     pushNav({ tab: 'more', moreSection: 'menu', selectedAccountId: null });
                   } else {
                     pushNav({ tab: tab.id, selectedAccountId: null });
                   }
                 }}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium active:scale-[0.98] transition ${
+                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium active:scale-[0.92] transition-transform ${
                   isActive ? 'text-[#1B4332]' : 'text-[#78716C] hover:text-[#1C1917]'
                 }`}
               >
-                <Icon size={20} strokeWidth={isActive ? 2.4 : 2} />
-                <span>{tab.label}</span>
+                <span
+                  className={`flex items-center justify-center w-12 h-7 rounded-full transition-colors ${
+                    isActive ? 'bg-[#ECFDF5] animate-pill-pop' : 'bg-transparent'
+                  }`}
+                >
+                  <Icon size={19} strokeWidth={isActive ? 2.4 : 2} />
+                </span>
+                <span className={isActive ? 'font-semibold' : ''}>{tab.label}</span>
               </button>
             );
           })}
         </div>
       </nav>
+      )}
 
       <UndoToastHost />
       {isLocked && <AppLockGate onUnlock={() => setIsLocked(false)} />}
 
-      <Suspense fallback={null}>
-        <TransactionModal
-          isOpen={txModalOpen}
-          onClose={handleBack}
-          accounts={accounts}
-          categories={categories}
-          editingTx={editingTx}
-          onGoToAccounts={() => {
-            applyNav({ tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false });
-            window.history.pushState(
-              { mmNav: { tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false } },
-              ''
-            );
-          }}
-        />
-      </Suspense>
+      <TransactionModal
+        isOpen={txModalOpen}
+        onClose={handleBack}
+        accounts={safeAccounts}
+        categories={safeCategories}
+        editingTx={editingTx}
+        onGoToAccounts={() => {
+          applyNav({ tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false });
+          window.history.pushState(
+            { mmNav: { tab: 'more', moreSection: 'accounts', selectedAccountId: null, txModalOpen: false } },
+            ''
+          );
+        }}
+      />
     </div>
   );
 }

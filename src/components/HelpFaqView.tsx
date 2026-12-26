@@ -23,16 +23,17 @@ const GITHUB_REPO = 'https://github.com/pkbehera-dev/Money-manager';
 const SUPPORT_EMAIL = 'hello@pkbehera.in';
 
 const WHATS_NEW_ITEMS = [
-  'Standalone Android APK (PWA removed) with fixed status & navigation bar spacing on Android 15+.',
-  'New Forest Sage & Warm Paper adaptive Rupee app icon.',
-  'Built-in App Lock: 4-digit PIN lock + native Fingerprint / Biometric unlock toggle.',
-  'Native Backup Share/Save sheet, CalculatorKeypad haptics, and optional Daily 9 AM EMI/bill reminder.',
+  'Instant 0ms tab switches (removed lazy loading), smooth tab & sub-screen animations, and Material 3 active nav pill.',
+  'Native Android polish: Back button closes any modal/dialog first, keyboard hides bottom nav, Splash Screen waits for local data, and Save/Delete haptics.',
+  'Fixed Fingerprint Unlock double/triple prompt and NERO AI fixed header, input bar, and long text wrapping.',
+  'Synced Safe Today rupee figure across Dashboard, Insights, and NERO AI, plus fixed Loan/Bill routing.',
+  'Added Edit button for Recurring items, categorized More menu, and refreshed Notifications page.',
 ];
 
 const FAQ_ITEMS = [
   {
     q: 'Where is my financial data stored?',
-    a: '100% locally on your device inside your browser’s IndexedDB storage. There is no cloud server, no login, and no automatic upload. Clearing browser/site data deletes your records unless you exported a JSON backup.',
+    a: '100% locally inside this app’s private storage on your phone. There is no cloud server, no login, and no automatic upload. Uninstalling the app or clearing app storage deletes your records unless you exported a JSON backup.',
   },
   {
     q: 'How does Safe Today calculate my daily spend?',
@@ -101,7 +102,7 @@ export function HelpFaqView({
           <div className="space-y-1 text-xs">
             <p className="font-semibold text-[#15803D]">Your money data never leaves your device.</p>
             <p className="text-[#1C1917]/80 leading-relaxed">
-              Money Manager is a 100% offline, client-side web application. We do not operate a backend server that receives, stores, or sells your financial information.
+              Money Manager is a 100% offline, standalone Android application. We do not operate a backend server that receives, stores, or sells your financial information.
             </p>
           </div>
         </div>
@@ -110,7 +111,7 @@ export function HelpFaqView({
           <section className="space-y-1">
             <h2 className="text-sm font-semibold text-[#1C1917]">1. Data Collection &amp; Storage</h2>
             <p className="text-[#78716C]">
-              All accounts, transactions, budgets, goals, loans, investments, and NERO AI chat history are stored exclusively in your browser’s local storage (IndexedDB and localStorage). Nothing is transmitted to our servers or any third party.
+              All accounts, transactions, budgets, goals, loans, investments, and NERO AI chat history are stored exclusively in this app’s private local storage on your device. Nothing is transmitted to our servers or any third party.
             </p>
           </section>
 
@@ -131,7 +132,7 @@ export function HelpFaqView({
           <section className="space-y-1">
             <h2 className="text-sm font-semibold text-[#1C1917]">4. NERO AI (Offline Assistant)</h2>
             <p className="text-[#78716C]">
-              NERO AI runs entirely using local, rule-based JavaScript logic inside your browser. Your questions and financial summaries are never sent to any external AI model or API.
+              NERO AI runs entirely using local, rule-based logic inside the app. Your questions and financial summaries are never sent to any external AI model or API.
             </p>
           </section>
 
@@ -145,7 +146,7 @@ export function HelpFaqView({
           <section className="space-y-1">
             <h2 className="text-sm font-semibold text-[#1C1917]">6. Data Control &amp; Deletion</h2>
             <p className="text-[#78716C]">
-              You can delete individual records anytime or permanently wipe all stored data using More → Settings → Erase All Data, or by clearing your browser’s site data.
+              You can delete individual records anytime or permanently wipe all stored data using More → Settings → Erase All Data, or by clearing the app’s storage in Android Settings.
             </p>
           </section>
 

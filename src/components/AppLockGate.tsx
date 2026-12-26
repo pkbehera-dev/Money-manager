@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { NativeBiometric } from '@capgo/capacitor-native-biometric';
 import { Delete, Fingerprint, Lock } from 'lucide-react';
+import { hapticError, hapticSuccess, hapticTap } from '../utils/haptics';
 
 const PIN_HASH_KEY = 'mm_pin_hash';
 const BIOMETRIC_ENABLED_KEY = 'mm_biometric_enabled';
@@ -90,18 +90,6 @@ export async function verifyPinLock(pin: string): Promise<boolean> {
   return digest === stored;
 }
 
-function tapHaptic(): void {
-  try {
-    if (Capacitor.isNativePlatform()) {
-      void Haptics.impact({ style: ImpactStyle.Light }).catch(() => {});
-    } else if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-      navigator.vibrate(10);
-    }
-  } catch {
-    // ignore
-  }
-}
-
 interface AppLockGateProps {
   onUnlock: () => void;
 }
@@ -109,30 +97,51 @@ interface AppLockGateProps {
 export function AppLockGate({ onUnlock }: AppLockGateProps) {
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
+  const [verifyingBio, setVerifyingBio] = useState(false);
   const biometricOn = isBiometricEnabled() && Capacitor.isNativePlatform();
 
+  // Keep latest onUnlock without re-triggering the mount effect on parent re-renders
+  const onUnlockRef = useRef(onUnlock);
+  onUnlockRef.current = onUnlock;
+  const promptedRef = useRef(false);
+  const verifyingRef = useRef(false);
+
   const tryBiometric = useCallback(async () => {
-    const ok = await promptBiometricUnlock();
-    if (ok) onUnlock();
-  }, [onUnlock]);
+    if (verifyingRef.current) return;
+    verifyingRef.current = true;
+    setVerifyingBio(true);
+    try {
+      const ok = await promptBiometricUnlock();
+      if (ok) {
+        hapticSuccess();
+        onUnlockRef.current();
+      }
+    } finally {
+      verifyingRef.current = false;
+      setVerifyingBio(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if (biometricOn) {
+    if (biometricOn && !promptedRef.current) {
+      promptedRef.current = true;
       void tryBiometric();
     }
   }, [biometricOn, tryBiometric]);
 
   const handleDigit = async (digit: string) => {
     if (pin.length >= 4) return;
-    tapHaptic();
+    hapticTap();
     setError(false);
     const next = pin + digit;
     setPin(next);
     if (next.length === 4) {
       const ok = await verifyPinLock(next);
       if (ok) {
+        hapticSuccess();
         onUnlock();
       } else {
+        hapticError();
         setError(true);
         setTimeout(() => setPin(''), 250);
       }
@@ -140,7 +149,7 @@ export function AppLockGate({ onUnlock }: AppLockGateProps) {
   };
 
   const handleBack = () => {
-    tapHaptic();
+    hapticTap();
     setError(false);
     setPin((p) => p.slice(0, -1));
   };
@@ -154,7 +163,11 @@ export function AppLockGate({ onUnlock }: AppLockGateProps) {
         <div className="text-center space-y-1">
           <h1 className="text-lg font-bold text-[#1C1917]">Money Manager Locked</h1>
           <p className={`text-xs ${error ? 'text-[#C2410C] font-medium' : 'text-[#78716C]'}`}>
-            {error ? 'Incorrect PIN. Try again.' : 'Enter your 4-digit PIN to unlock'}
+            {verifyingBio
+              ? 'Waiting for fingerprint...'
+              : error
+                ? 'Incorrect PIN. Try again.'
+                : 'Enter your 4-digit PIN to unlock'}
           </p>
         </div>
 
@@ -207,11 +220,12 @@ export function AppLockGate({ onUnlock }: AppLockGateProps) {
         {biometricOn && (
           <button
             type="button"
+            disabled={verifyingBio}
             onClick={() => void tryBiometric()}
-            className="min-h-[44px] px-4 rounded-full bg-[#ECFDF5] border border-[#15803D]/25 text-xs font-semibold text-[#15803D] flex items-center gap-2 active:scale-[0.97] transition-transform"
+            className="min-h-[44px] px-4 rounded-full bg-[#ECFDF5] border border-[#15803D]/25 disabled:opacity-60 text-xs font-semibold text-[#15803D] flex items-center gap-2 active:scale-[0.97] transition-transform"
           >
             <Fingerprint size={16} />
-            <span>Unlock with Fingerprint</span>
+            <span>{verifyingBio ? 'Verifying...' : 'Unlock with Fingerprint'}</span>
           </button>
         )}
       </div>

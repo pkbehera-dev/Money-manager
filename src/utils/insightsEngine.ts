@@ -3,10 +3,13 @@ import type {
   Account,
   Budget,
   Category,
+  GoalRecord,
   InvestmentRecord,
+  RecurringRecord,
   TransactionRecord,
 } from '../db/schema';
 import { formatINR, toDecimal } from './currency';
+import { calculateSafeToday, getSavedSalaryDay } from './safeSpend';
 
 export type TimeframeKey = '1M' | 'LM' | '3M' | '6M' | 'ALL';
 
@@ -70,14 +73,26 @@ export function computeInsightsReport(params: {
   transactions: TransactionRecord[];
   budgets: Budget[];
   investments: InvestmentRecord[];
+  recurring?: RecurringRecord[];
+  goals?: GoalRecord[];
+  salaryDayOverride?: number | null;
   timeframe: TimeframeKey;
 }): InsightsReport {
-  const { accounts, categories, transactions, budgets, investments, timeframe } = params;
+  const {
+    accounts,
+    categories,
+    transactions,
+    budgets,
+    investments,
+    recurring = [],
+    goals = [],
+    salaryDayOverride = getSavedSalaryDay(),
+    timeframe,
+  } = params;
   const now = new Date();
   const currentMonthKey = toLocalMonthKey(now);
   const daysElapsed = Math.max(1, now.getDate());
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const daysRemaining = Math.max(1, daysInMonth - daysElapsed + 1);
   const daysInLastMonth = new Date(now.getFullYear(), now.getMonth(), 0).getDate();
 
   const periodMonthKeys: string[] = [];
@@ -240,19 +255,21 @@ export function computeInsightsReport(params: {
     },
   ];
 
-  // 2. End-of-Month Projection
+  // 2. End-of-Month Projection (Safe Today synced with Home & NERO AI)
   const dailyBurn = curMonthExpense.div(daysElapsed);
   const projectedExpense = dailyBurn.times(daysInMonth);
   const projectedNet = curMonthIncome.minus(projectedExpense);
-  const totalBudgetLimit = budgets.reduce((s, b) => s.plus(toDecimal(b.limit)), new Decimal(0));
-  const budgetedCurExpense = budgets.reduce(
-    (s, b) => s.plus(spentByCatCur.get(b.categoryId) ?? new Decimal(0)),
-    new Decimal(0)
-  );
-  const safeDailySpend =
-    totalBudgetLimit.greaterThan(0)
-      ? Decimal.max(0, totalBudgetLimit.minus(budgetedCurExpense)).div(daysRemaining)
-      : null;
+  const safeSpendSummary = calculateSafeToday({
+    accounts,
+    recurring,
+    investments,
+    goals,
+    categories,
+    transactions,
+    salaryDayOverride,
+    now,
+  });
+  const safeDailySpend = safeSpendSummary.safeToday;
 
   const lastMonthDailyBurn = lastMonthExpense.greaterThan(0)
     ? lastMonthExpense.div(daysInLastMonth)

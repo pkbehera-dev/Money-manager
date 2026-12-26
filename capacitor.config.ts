@@ -14,6 +14,14 @@ const config: CapacitorConfig = {
       style: 'LIGHT',
       backgroundColor: '#FAF8F5',
     },
+    SplashScreen: {
+      launchAutoHide: false,
+      backgroundColor: '#FAF8F5',
+      showSpinner: false,
+    },
+    Keyboard: {
+      resizeOnFullScreen: true,
+    },
   },
 };
 

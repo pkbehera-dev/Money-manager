@@ -68,6 +68,7 @@ import {
   setBiometricEnabled,
 } from './AppLockGate';
 import { requestNativeNotificationPermission, syncNativeReminderNotification } from '../utils/nativeNotifications';
+import { hapticTap } from '../utils/haptics';
 import {
   getAlertPreferences,
   getLastBackupInfo,
@@ -101,7 +102,7 @@ interface MoreTabProps {
   onSelectAccount?: (accountId: number) => void;
 }
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1';
 const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'local';
 const LAST_UPDATED_LABEL = (() => {
   if (typeof __BUILD_TIME__ === 'undefined' || !__BUILD_TIME__) return 'Unknown';
@@ -484,10 +485,14 @@ export function MoreTab({
       saveAlertPreferences(next);
     };
 
-    const handleEnableBrowserAlerts = async () => {
-      if (typeof Notification === 'undefined') return;
-      const perm = await Notification.requestPermission();
-      updatePrefs({ browserAlertsEnabled: perm === 'granted' });
+    const handleToggleAndroidReminder = async () => {
+      const nextEnabled = !alertPrefs.browserAlertsEnabled;
+      if (nextEnabled) {
+        await requestNativeNotificationPermission();
+      }
+      updatePrefs({ browserAlertsEnabled: nextEnabled });
+      const alerts = await scanAllAlerts();
+      await syncNativeReminderNotification(alerts, nextEnabled);
     };
 
     return (
@@ -496,101 +501,126 @@ export function MoreTab({
           <button
             type="button"
             onClick={() => setSection('menu')}
-            className="p-1.5 -ml-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+            className="min-w-[44px] min-h-[44px] -ml-2 flex items-center justify-center rounded-xl text-[#78716C] hover:text-[#1C1917] active:scale-[0.98]"
             aria-label="Back"
           >
             <ArrowLeft size={20} />
           </button>
-          <h1 className="text-lg font-bold text-[#1C1917]">Notifications & Reminders</h1>
+          <div>
+            <h1 className="text-lg font-bold text-[#1C1917] leading-tight">Notifications &amp; Reminders</h1>
+            <p className="text-[11px] text-[#78716C]">Offline Android alerts &amp; thresholds</p>
+          </div>
         </div>
 
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC]">
-          {(
-            [
-              {
-                key: 'enableCritical',
-                title: 'Critical Alerts',
-                desc: 'Shortfalls, over-budget, negative balance, high card utilization',
-              },
-              {
-                key: 'enableUpcoming',
-                title: 'Upcoming Due',
-                desc: 'Card bills, statement day, loan EMIs, FD maturity',
-              },
-              {
-                key: 'enableReminders',
-                title: 'Reminders & Hygiene',
-                desc: '80% budget warning, stale MF, EPF, backup overdue',
-              },
-            ] as const
-          ).map((item) => {
-            const active = alertPrefs[item.key];
-            return (
-              <div key={item.key} className="p-4 flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium text-[#1C1917]">{item.title}</p>
-                  <p className="text-xs text-[#78716C]">{item.desc}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => updatePrefs({ [item.key]: !active })}
-                  className={`w-11 h-6 rounded-full transition p-0.5 shrink-0 ${
-                    active ? 'bg-[#1B4332]' : 'bg-[#E8E3DC]'
-                  }`}
-                  aria-label={`Toggle ${item.title}`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-full bg-[#FFFFFF] transition-transform ${
-                      active ? 'translate-x-5' : 'translate-x-0'
+        {/* Category 1: Alert Types */}
+        <div className="space-y-1.5">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
+            In-App Alert Types
+          </p>
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC]">
+            {(
+              [
+                {
+                  key: 'enableCritical',
+                  title: 'Critical Alerts',
+                  desc: 'Shortfalls, over-budget, negative balance, high card utilization',
+                },
+                {
+                  key: 'enableUpcoming',
+                  title: 'Upcoming Dues',
+                  desc: 'Credit card bills, loan EMIs, SIP dates, FD maturity',
+                },
+                {
+                  key: 'enableReminders',
+                  title: 'Smart Reminders',
+                  desc: '80% budget warning, stale investment values, 14-day backup nudge',
+                },
+              ] as const
+            ).map((item) => {
+              const active = alertPrefs[item.key];
+              return (
+                <div key={item.key} className="p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[#1C1917]">{item.title}</p>
+                    <p className="text-xs text-[#78716C] leading-snug">{item.desc}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => updatePrefs({ [item.key]: !active })}
+                    className={`w-11 h-6 rounded-full transition p-0.5 shrink-0 ${
+                      active ? 'bg-[#1B4332]' : 'bg-[#E8E3DC]'
                     }`}
-                  />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
-          <div>
-            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
-              Minimum Balance Alert Threshold (₹)
-            </label>
-            <AmountInput
-              value={alertPrefs.minBalanceThreshold}
-              onChange={(val) => updatePrefs({ minBalanceThreshold: val })}
-              placeholder="e.g., 2000 (optional)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-medium text-[#78716C] mb-1">
-              Large Expense Alert Threshold (₹)
-            </label>
-            <AmountInput
-              value={alertPrefs.largeExpenseThreshold}
-              onChange={(val) => updatePrefs({ largeExpenseThreshold: val })}
-              placeholder="e.g., 5000 (optional)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-            />
+                    aria-label={`Toggle ${item.title}`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-[#FFFFFF] transition-transform ${
+                        active ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-[#1C1917]">Browser / OS Alerts</p>
-            <p className="text-xs text-[#78716C]">
-              {alertPrefs.browserAlertsEnabled
-                ? 'Enabled for instant triggers'
-                : 'Allow native PWA notifications'}
-            </p>
+        {/* Category 2: Android Notification Schedule */}
+        <div className="space-y-1.5">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
+            Android Notifications
+          </p>
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[#1C1917]">Daily 9 AM Reminder</p>
+              <p className="text-xs text-[#78716C]">
+                {alertPrefs.browserAlertsEnabled
+                  ? 'Scheduled offline for urgent EMIs, cards & bills'
+                  : 'Get a morning notification for upcoming dues'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleToggleAndroidReminder()}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
+                alertPrefs.browserAlertsEnabled
+                  ? 'bg-[#ECFDF5] border-[#15803D]/25 text-[#15803D]'
+                  : 'bg-[#F4F0EA] border-[#E8E3DC] text-[#78716C]'
+              }`}
+            >
+              {alertPrefs.browserAlertsEnabled ? 'On' : 'Off'}
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void handleEnableBrowserAlerts()}
-            className="px-3.5 py-2 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold shrink-0"
-          >
-            {alertPrefs.browserAlertsEnabled ? 'Enabled' : 'Enable Browser Alerts'}
-          </button>
+        </div>
+
+        {/* Category 3: Spending & Balance Thresholds */}
+        <div className="space-y-1.5">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
+            Custom Thresholds
+          </p>
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+                Minimum Balance Alert (₹)
+              </label>
+              <AmountInput
+                value={alertPrefs.minBalanceThreshold}
+                onChange={(val) => updatePrefs({ minBalanceThreshold: val })}
+                placeholder="e.g., 2000 (optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+                Large Expense Alert (₹)
+              </label>
+              <AmountInput
+                value={alertPrefs.largeExpenseThreshold}
+                onChange={(val) => updatePrefs({ largeExpenseThreshold: val })}
+                placeholder="e.g., 5000 (optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+              />
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -811,7 +841,7 @@ export function MoreTab({
             <div>
               <p className="text-sm font-semibold text-[#1C1917]">Backup & Restore</p>
               <p className="text-xs text-[#78716C]">
-                Export or import your local IndexedDB data as JSON.
+                Export or import your local app data as JSON.
               </p>
             </div>
             {showBackupBadge ? (
@@ -1000,53 +1030,78 @@ export function MoreTab({
     );
   }
 
-  // Main Row-Format Menu
-  const menuRows = [
-    { id: 'accounts' as const, label: 'Accounts & Cards', icon: Landmark },
-    { id: 'investments' as const, label: 'Investments', icon: TrendingUp },
-    { id: 'budgets' as const, label: 'Budgets & Goals', icon: PieChart },
-    { id: 'categories' as const, label: 'Categories', icon: Tag },
-    { id: 'recurring' as const, label: 'Recurring & Subscriptions', icon: CalendarClock },
-    { id: 'loans' as const, label: 'Loans & EMI', icon: Percent },
-    { id: 'lent' as const, label: 'Lent & Borrowed', icon: HandCoins },
-    { id: 'notifications' as const, label: 'Notifications & Reminders', icon: Bell },
-    { id: 'settings' as const, label: 'Settings', icon: Settings },
-    { id: 'help' as const, label: 'Help & FAQ', icon: HelpCircle },
-    { id: 'privacy' as const, label: 'Privacy Policy', icon: ShieldCheck },
+  // Categorized Row-Format Menu
+  const menuGroups = [
+    {
+      title: 'Money',
+      rows: [
+        { id: 'accounts' as const, label: 'Accounts & Cards', icon: Landmark },
+        { id: 'investments' as const, label: 'Investments', icon: TrendingUp },
+        { id: 'budgets' as const, label: 'Budgets & Goals', icon: PieChart },
+      ],
+    },
+    {
+      title: 'Tracking',
+      rows: [
+        { id: 'categories' as const, label: 'Categories', icon: Tag },
+        { id: 'recurring' as const, label: 'Recurring & Subscriptions', icon: CalendarClock },
+        { id: 'loans' as const, label: 'Loans & EMI', icon: Percent },
+        { id: 'lent' as const, label: 'Lent & Borrowed', icon: HandCoins },
+      ],
+    },
+    {
+      title: 'App & Support',
+      rows: [
+        { id: 'notifications' as const, label: 'Notifications & Reminders', icon: Bell },
+        { id: 'settings' as const, label: 'Settings', icon: Settings },
+        { id: 'help' as const, label: 'Help & FAQ', icon: HelpCircle },
+        { id: 'privacy' as const, label: 'Privacy Policy', icon: ShieldCheck },
+      ],
+    },
   ];
 
   return (
     <div className="space-y-4 pb-24">
       <h1 className="text-xl font-bold text-[#1C1917]">More</h1>
 
-      <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC]">
-        {menuRows.map((row) => {
-          const Icon = row.icon;
-          return (
-            <button
-              key={row.id}
-              type="button"
-              onClick={() => setSection(row.id)}
-              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#FAF8F5] transition first:rounded-t-2xl last:rounded-b-2xl"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332]">
-                  <Icon size={17} />
-                </div>
-                <span className="text-sm font-medium text-[#1C1917]">{row.label}</span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {row.id === 'settings' && showBackupBadge && (
-                  <span className="px-2 py-0.5 rounded-full bg-[#FFF7ED] border border-[#C2410C]/25 text-[10px] font-semibold text-[#C2410C]">
-                    Backup due
-                  </span>
-                )}
-                <ChevronRight size={18} className="text-[#78716C]" />
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      {menuGroups.map((group) => (
+        <div key={group.title} className="space-y-1.5">
+          <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
+            {group.title}
+          </p>
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] divide-y divide-[#E8E3DC]">
+            {group.rows.map((row) => {
+              const Icon = row.icon;
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    setSection(row.id);
+                  }}
+                  className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#FAF8F5] active:scale-[0.99] transition first:rounded-t-2xl last:rounded-b-2xl"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332]">
+                      <Icon size={17} />
+                    </div>
+                    <span className="text-sm font-medium text-[#1C1917]">{row.label}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {row.id === 'settings' && showBackupBadge && (
+                      <span className="px-2 py-0.5 rounded-full bg-[#FFF7ED] border border-[#C2410C]/25 text-[10px] font-semibold text-[#C2410C]">
+                        Backup due
+                      </span>
+                    )}
+                    <ChevronRight size={18} className="text-[#78716C]" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
 
       {/* Online / Offline & Version Footer */}
       <div className="rounded-2xl bg-[#F4F0EA] border border-[#E8E3DC] px-4 py-3 space-y-1.5 text-xs text-[#78716C]">

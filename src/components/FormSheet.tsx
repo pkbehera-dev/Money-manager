@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { pushBackHandler } from '../utils/backStack';
+import { hapticSuccess } from '../utils/haptics';
 
 interface FormSheetProps {
   isOpen: boolean;
@@ -22,6 +24,13 @@ export function FormSheet({
   const [isDragging, setIsDragging] = useState(false);
   const [keypadOpen, setKeypadOpen] = useState(false);
   const startYRef = useRef<number | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return pushBackHandler(() => onCloseRef.current());
+  }, [isOpen]);
 
   useEffect(() => {
     const onKeypad = (e: Event) => {
@@ -78,7 +87,12 @@ export function FormSheet({
       }}
     >
       <form
-        onSubmit={onSubmit}
+        onSubmit={(e) => {
+          if (submitLabel !== 'Done') {
+            hapticSuccess();
+          }
+          onSubmit(e);
+        }}
         style={{
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: isDragging ? 'none' : 'transform 200ms cubic-bezier(0.16, 1, 0.3, 1)',

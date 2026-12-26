@@ -3,6 +3,7 @@ import { db, type Account, type Category, type GoalRecord, type InvestmentRecord
 import { scanAllAlerts } from './alerts';
 import { formatINR, toDecimal } from './currency';
 import { computeInsightsReport } from './insightsEngine';
+import { calculateSafeToday, getSavedSalaryDay } from './safeSpend';
 import { evaluateDecimalExpression } from '../components/CalculatorKeypad';
 
 export interface NeroMetric {
@@ -168,14 +169,28 @@ function filterByTimeframe(dateStr: string, tf: ExtractedTimeframe): boolean {
 }
 
 export async function getNeroDailyBriefing(): Promise<NeroDailyBriefing> {
-  const [accounts, categories, transactions, budgets, investments, alerts] = await Promise.all([
-    db.accounts.toArray(),
-    db.categories.toArray(),
-    db.transactions.toArray(),
-    db.budgets.toArray(),
-    db.investments.toArray(),
-    scanAllAlerts(),
-  ]);
+  const [accounts, categories, transactions, budgets, investments, goals, recurring, alerts] =
+    await Promise.all([
+      db.accounts.toArray(),
+      db.categories.toArray(),
+      db.transactions.toArray(),
+      db.budgets.toArray(),
+      db.investments.toArray(),
+      db.goals.toArray(),
+      db.recurring.toArray(),
+      scanAllAlerts(),
+    ]);
+
+  const salaryDayOverride = getSavedSalaryDay();
+  const safeSpend = calculateSafeToday({
+    accounts,
+    recurring,
+    investments,
+    goals,
+    categories,
+    transactions,
+    salaryDayOverride,
+  });
 
   const report = computeInsightsReport({
     accounts,
@@ -183,6 +198,9 @@ export async function getNeroDailyBriefing(): Promise<NeroDailyBriefing> {
     transactions,
     budgets,
     investments,
+    recurring,
+    goals,
+    salaryDayOverride,
     timeframe: '1M',
   });
 
@@ -190,13 +208,14 @@ export async function getNeroDailyBriefing(): Promise<NeroDailyBriefing> {
   const upcoming = alerts.find((a) => a.tier === 'upcoming' || a.tier === 'critical');
 
   return {
-    safeDailySpend:
-      report.projection.safeDailySpend !== null
-        ? `${formatINR(report.projection.safeDailySpend)}/day`
-        : 'Set budgets',
-    nextDueTitle: shortfall?.title ?? upcoming?.title ?? 'All clear',
-    nextDueDetail: shortfall?.detail ?? upcoming?.detail ?? 'No urgent bills or EMIs due.',
-    hasShortfall: Boolean(shortfall),
+    safeDailySpend: `${formatINR(safeSpend.safeToday)}/day`,
+    nextDueTitle: safeSpend.shortfall.greaterThan(0)
+      ? 'Upcoming shortfall'
+      : shortfall?.title ?? upcoming?.title ?? 'All clear',
+    nextDueDetail: safeSpend.shortfall.greaterThan(0)
+      ? `Short by ${formatINR(safeSpend.shortfall)} before ${safeSpend.horizonLabel}.`
+      : shortfall?.detail ?? upcoming?.detail ?? 'No urgent bills or EMIs due.',
+    hasShortfall: safeSpend.shortfall.greaterThan(0) || Boolean(shortfall),
     healthScore: report.healthScore,
     healthBand: report.healthBand,
   };
@@ -267,6 +286,7 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
 
   // Layer 3: Weighted Confidence Scoring Router
   type IntentId =
+    | 'safe_today'
     | 'affordability_check'
     | 'health_check'
     | 'period_compare'
@@ -286,6 +306,7 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     | 'greeting';
 
   const scores: Record<IntentId, number> = {
+    safe_today: 0,
     affordability_check: 0,
     health_check: 0,
     period_compare: 0,
@@ -305,45 +326,58 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     greeting: 0,
   };
 
-  if (/\b(afford|safe to spend|can i buy|buy a|buy an|purchase|want to buy|should i buy)\b/.test(q)) {
+  const asksCategorySpend = /\b(spent|spend|spending|expense|expenses|income|earned|total|sum|average|avg|highest|biggest|lowest|smallest|how much did i spend)\b/.test(
+    q
+  );
+
+  if (
+    /\b(safe today|safe spend|safe to spend|daily limit|spend today|today limit|daily safe|safe daily|how much can i spend today)\b/.test(
+      q
+    )
+  ) {
+    scores.safe_today += 10;
+  }
+
+  if (/\b(afford|can i buy|buy a|buy an|purchase|want to buy|should i buy)\b/.test(q)) {
     scores.affordability_check += 5;
   }
   if (slots.amount && q.includes('afford')) scores.affordability_check += 2;
 
   if (/\b(am i good|good state|doing well|am i okay|how am i doing|overspending|situation|health|score|status)\b/.test(q)) {
-    scores.health_check += 3;
+    scores.health_check += 4;
   }
 
   if (/\b(compare|vs|versus|more or less|than last month)\b/.test(q)) {
-    scores.period_compare += 3;
+    scores.period_compare += 5;
   }
 
   if (slots.superlative && (slots.txType || slots.matchedCategory || /\b(tx|transaction|category)\b/.test(q))) {
-    scores.superlative_tx += 3;
+    scores.superlative_tx += 5;
   }
 
   if (/\b(what did i do|recap|summary|history|recent)\b/.test(q)) {
-    scores.recent_activity += 3;
+    scores.recent_activity += 4;
   }
 
-  if (/\b(alert|alerts|bill|bills|due|upcoming|shortfall|overdue)\b/.test(q)) {
-    scores.alerts_dues += 3;
+  if (/\b(alert|alerts|upcoming bill|upcoming bills|bill|bills|due|dues|upcoming|shortfall|overdue)\b/.test(q)) {
+    // Only let category spend steal "bills" if user explicitly asks how much they spent on bills
+    scores.alerts_dues += asksCategorySpend ? 2 : 8;
   }
 
   if (q.includes('30%') || (q.includes('card') && (q.includes('pay') || q.includes('util')))) {
-    scores.card_30 += 4;
+    scores.card_30 += 8;
   }
 
   if (/\b(net\s*worth|networkth|netwrth|total balance|overall balance|credit card owed|wealth|total worth|my worth)\b/.test(q)) {
-    scores.net_worth += 5;
+    scores.net_worth += 7;
   }
 
   if (/\b(lent|lend|borrowed|borrow|owe|owes|who owes|receivable|payable|debt to me|people owe)\b/.test(q)) {
-    scores.lent_borrowed += 5;
+    scores.lent_borrowed += 8;
   }
 
   if (/\b(recurring|subscription|subscriptions|subs|autopay|auto pay|monthly bills)\b/.test(q)) {
-    scores.recurring_list += 5;
+    scores.recurring_list += 8;
   }
 
   if (
@@ -362,17 +396,22 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
     scores.greeting += 4;
   }
 
-  if (slots.matchedAccounts.length > 0 || slots.matchedCategory || slots.matchedGoal) {
-    scores.entity_lookup += 4;
-    if (slots.matchedAccounts.length > 0) {
-      scores.entity_lookup += 2;
-    }
+  if (slots.matchedAccounts.length > 0) {
+    scores.entity_lookup += 6;
+  } else if (slots.matchedGoal) {
+    scores.entity_lookup += 5;
+  } else if (slots.matchedCategory) {
+    // Only boost category lookup when user actually asks about category spending/income,
+    // so categories named "Loan & EMI", "Bills & Utilities", "SIP", etc. never hijack core intents.
+    scores.entity_lookup += asksCategorySpend ? 7 : 3;
   }
 
-  if (/\b(budget|budgets|goal|goals)\b/.test(q)) scores.budgets_goals += 2;
-  if (/\b(loan|loans|emi|emis|prepay)\b/.test(q)) scores.loans_emi += 3;
+  if (/\b(budget|budgets|goal|goals)\b/.test(q)) scores.budgets_goals += asksCategorySpend ? 2 : 7;
+  if (/\b(loan|loans|emi|emis|prepay|loan list|my loans)\b/.test(q)) {
+    scores.loans_emi += asksCategorySpend ? 2 : 8;
+  }
   if (/\b(invest|investments|investment|mutual|mutual fund|mf|fd|fds|fixed deposit|epf|pf|provident|sip|sips)\b/.test(q)) {
-    scores.investments += 6;
+    scores.investments += asksCategorySpend ? 2 : 8;
   }
 
   const ranked = (Object.entries(scores) as [IntentId, number][]).sort((a, b) => b[1] - a[1]);
@@ -414,6 +453,47 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
   }
 
   // Intent Handlers
+  if (bestIntent === 'safe_today') {
+    const safeSpend = calculateSafeToday({
+      accounts,
+      recurring,
+      investments,
+      goals,
+      categories,
+      transactions,
+      salaryDayOverride: getSavedSalaryDay(),
+    });
+    const metrics: NeroMetric[] = [
+      {
+        label: 'Safe Today',
+        value: `${formatINR(safeSpend.safeToday)}/day`,
+        tone: safeSpend.shortfall.greaterThan(0) ? 'terracotta' : 'emerald',
+      },
+      { label: 'Liquid Balance', value: formatINR(safeSpend.liquidBalance) },
+      {
+        label: `Reserved Dues & Goals (${safeSpend.upcomingDuesCount})`,
+        value: `−${formatINR(safeSpend.upcomingDuesTotal)}`,
+        tone: safeSpend.upcomingDuesTotal.greaterThan(0) ? 'terracotta' : 'default',
+      },
+      {
+        label: `Days to ${safeSpend.horizonLabel}`,
+        value: `${safeSpend.daysLeft} day${safeSpend.daysLeft === 1 ? '' : 's'}`,
+      },
+    ];
+    if (safeSpend.dailyPace.greaterThan(0)) {
+      metrics.push({
+        label: '14-Day Spending Pace',
+        value: `${formatINR(safeSpend.dailyPace)}/day`,
+      });
+    }
+    return {
+      title: `Safe Today: ${formatINR(safeSpend.safeToday)}`,
+      summary: safeSpend.insights[0]?.text ?? `Synced with Dashboard & Insights (${safeSpend.horizonSourceNote}).`,
+      metrics,
+      suggestions: ['Upcoming bills', 'Loan list', 'My balance'],
+    };
+  }
+
   if (bestIntent === 'affordability_check') {
     const reqAmt = slots.amount ?? new Decimal(0);
     const liquid = activeAccounts

@@ -128,25 +128,6 @@ function daysUntilDayOfMonth(dayOfMonth: number, today: Date): number {
   return Math.round((nextMonthDate.getTime() - todayZero.getTime()) / 86400000);
 }
 
-export async function fireBrowserNotification(title: string, body: string): Promise<void> {
-  const prefs = getAlertPreferences();
-  if (!prefs.browserAlertsEnabled) return;
-  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-
-  try {
-    if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.ready;
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(title, { body, icon: '/icon.svg' });
-        return;
-      }
-    }
-    new Notification(title, { body, icon: '/icon.svg' });
-  } catch {
-    // Ignore notification errors in unsupported contexts
-  }
-}
-
 export async function scanAllAlerts(): Promise<SmartAlert[]> {
   const prefs = getAlertPreferences();
   const dismissed = getDismissedMap();

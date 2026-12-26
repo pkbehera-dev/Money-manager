@@ -7,6 +7,7 @@ import {
   type NeroReply,
 } from '../utils/neroEngine';
 import { FormSheet } from './FormSheet';
+import { hapticTap } from '../utils/haptics';
 
 interface ChatMessage {
   id: string;
@@ -18,12 +19,12 @@ interface ChatMessage {
 const CHAT_STORAGE_KEY = 'mm_nero_chat';
 
 const QUICK_PROMPTS = [
+  'Safe today',
   'Am I in a good state?',
-  'Highest income',
-  'What did I do today?',
-  'Compare vs last month',
-  'Can I afford ₹2,500?',
   'Upcoming bills',
+  'Loan status',
+  'Highest income',
+  'Compare vs last month',
   'Budget & Goals',
 ];
 
@@ -50,7 +51,7 @@ const HELP_GROUPS = [
   },
   {
     title: 'Affordability, Alerts & Quick Math',
-    examples: ['Can I afford ₹2,500?', 'Can I afford a laptop?', 'Upcoming bills', '50+89'],
+    examples: ['Safe today', 'Can I afford ₹2,500?', 'Can I afford a laptop?', 'Upcoming bills', '50+89'],
   },
 ];
 
@@ -87,7 +88,16 @@ export function NeroAiTab() {
   const [helpTab, setHelpTab] = useState<'chat' | 'quick'>('chat');
   const [copiedEx, setCopiedEx] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onKb = (e: Event) => {
+      setKeyboardOpen(Boolean((e as CustomEvent<boolean>).detail));
+    };
+    window.addEventListener('mm-keyboard-open', onKb);
+    return () => window.removeEventListener('mm-keyboard-open', onKb);
+  }, []);
 
   useEffect(() => {
     void getNeroDailyBriefing().then(setBriefing);
@@ -105,6 +115,7 @@ export function NeroAiTab() {
   const sendQuery = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || thinking) return;
+    hapticTap();
     setInput('');
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -218,47 +229,64 @@ export function NeroAiTab() {
           messages.map((m) =>
             m.role === 'user' ? (
               <div key={m.id} className="flex justify-end">
-                <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-[#1B4332] text-[#FAF8F5] px-4 py-2.5 text-sm">
+                <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-[#1B4332] text-[#FAF8F5] px-4 py-2.5 text-sm break-words overflow-hidden">
                   {m.text}
                 </div>
               </div>
             ) : (
               <div key={m.id} className="flex justify-start">
-                <div className="w-full max-w-[94%] rounded-2xl rounded-bl-sm bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
-                  <div className="flex items-start gap-2.5">
+                <div className="w-full max-w-[94%] rounded-2xl rounded-bl-sm bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3 overflow-hidden">
+                  <div className="flex items-start gap-2.5 min-w-0">
                     <div className="w-7 h-7 rounded-xl bg-[#ECFDF5] border border-[#15803D]/20 flex items-center justify-center shrink-0 mt-0.5">
                       <Sparkles size={14} className="text-[#1B4332]" />
                     </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-[#1C1917] leading-snug">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-[#1C1917] leading-snug break-words">
                         {m.reply?.title}
                       </p>
-                      <p className="text-xs text-[#78716C] mt-0.5 leading-relaxed">
+                      <p className="text-xs text-[#78716C] mt-0.5 leading-relaxed break-words">
                         {m.reply?.summary}
                       </p>
                     </div>
                   </div>
                   {m.reply?.metrics && m.reply.metrics.length > 0 && (
-                    <div className="rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] divide-y divide-[#E8E3DC] px-3">
-                      {m.reply.metrics.map((met, idx) => (
-                        <div
-                          key={idx}
-                          className="py-2.5 flex items-center justify-between gap-3 text-xs"
-                        >
-                          <span className="text-[#78716C] truncate">{met.label}</span>
-                          <span
-                            className={`font-semibold tabular-nums text-right shrink-0 ${
-                              met.tone === 'emerald'
-                                ? 'text-[#15803D]'
-                                : met.tone === 'terracotta'
-                                  ? 'text-[#C2410C]'
-                                  : 'text-[#1C1917]'
-                            }`}
+                    <div className="rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] divide-y divide-[#E8E3DC] px-3 overflow-hidden">
+                      {m.reply.metrics.map((met, idx) => {
+                        const isLongValue = met.value.length > 26;
+                        const toneClass =
+                          met.tone === 'emerald'
+                            ? 'text-[#15803D]'
+                            : met.tone === 'terracotta'
+                              ? 'text-[#C2410C]'
+                              : 'text-[#1C1917]';
+                        if (isLongValue) {
+                          return (
+                            <div key={idx} className="py-2.5 space-y-0.5 text-xs">
+                              <p className={`font-semibold break-words ${toneClass}`}>
+                                {met.label}
+                              </p>
+                              <p className="text-[#78716C] leading-relaxed break-words">
+                                {met.value}
+                              </p>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div
+                            key={idx}
+                            className="py-2.5 flex items-start justify-between gap-3 text-xs min-w-0"
                           >
-                            {met.value}
-                          </span>
-                        </div>
-                      ))}
+                            <span className="text-[#78716C] min-w-0 flex-1 break-words leading-snug">
+                              {met.label}
+                            </span>
+                            <span
+                              className={`font-semibold tabular-nums text-right shrink-0 ${toneClass}`}
+                            >
+                              {met.value}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                   {m.reply?.suggestions && (
@@ -284,7 +312,11 @@ export function NeroAiTab() {
       </div>
 
       {/* Fixed Bottom Quick-Tap Prompt Chips + Input Bar */}
-      <div className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] inset-x-0 z-30 bg-[#FAF8F5]/95 backdrop-blur-md border-t border-[#E8E3DC] px-4 py-2">
+      <div
+        className={`fixed inset-x-0 z-30 bg-[#FAF8F5]/95 backdrop-blur-md border-t border-[#E8E3DC] px-4 py-2 ${
+          keyboardOpen ? 'bottom-0' : 'bottom-[calc(68px+env(safe-area-inset-bottom))]'
+        }`}
+      >
         <div className="mx-auto max-w-lg space-y-2">
           <div className="flex items-center gap-1.5 overflow-x-auto snap-x snap-mandatory touch-pan-x no-scrollbar">
             {QUICK_PROMPTS.map((p) => (

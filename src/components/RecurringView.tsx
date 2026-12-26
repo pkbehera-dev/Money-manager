@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, CalendarClock, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Edit2, Plus, Trash2 } from 'lucide-react';
 import {
   db,
   type Account,
@@ -26,6 +26,7 @@ const FREQUENCIES: RecurringFrequency[] = ['Daily', 'Weekly', 'Monthly', 'Quarte
 
 export function RecurringView({ accounts, categories, onBack }: RecurringViewProps) {
   const [showForm, setShowForm] = useState(false);
+  const [editingItem, setEditingItem] = useState<RecurringRecord | null>(null);
   const [type, setType] = useState<TransactionType>('Expense');
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
@@ -44,6 +45,7 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
   const accountMap = new Map(accounts.map((a) => [a.id, a]));
 
   const resetForm = () => {
+    setEditingItem(null);
     setType('Expense');
     setName('');
     setAmount('');
@@ -58,12 +60,28 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
     setShowForm(false);
   };
 
+  const startEdit = (item: RecurringRecord) => {
+    setEditingItem(item);
+    setType(item.type);
+    setName(item.name);
+    setAmount(item.amount);
+    setCategoryId(item.categoryId);
+    setAccountId(item.accountId);
+    setToAccountId(item.toAccountId ?? accounts.find((a) => a.id !== item.accountId)?.id ?? 0);
+    setFrequency(item.frequency);
+    setNextDate(item.nextDate);
+    setAutoExecute(item.autoExecute);
+    setNote(item.note ?? '');
+    setShowNote(Boolean(item.note));
+    setShowForm(true);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !isValidPositiveAmount(amount) || !accountId) return;
     if (type === 'Transfer' && (!toAccountId || toAccountId === accountId)) return;
 
-    await db.recurring.add({
+    const payload = {
       type,
       name: name.trim(),
       amount: toDecimal(amount).toFixed(2),
@@ -74,8 +92,13 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
       nextDate,
       autoExecute,
       note: note.trim() || undefined,
-      createdAt: Date.now(),
-    });
+    };
+
+    if (editingItem?.id) {
+      await db.recurring.update(editingItem.id, payload);
+    } else {
+      await db.recurring.add({ ...payload, createdAt: Date.now() });
+    }
     resetForm();
   };
 
@@ -151,6 +174,14 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
                 </span>
                 <button
                   type="button"
+                  onClick={() => startEdit(item)}
+                  className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
+                  aria-label="Edit recurring"
+                >
+                  <Edit2 size={15} />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setConfirmDelete(item)}
                   className="p-1.5 rounded-lg text-[#78716C] hover:text-[#C2410C] hover:bg-[#FFF7ED]"
                   aria-label="Delete recurring"
@@ -165,8 +196,8 @@ export function RecurringView({ accounts, categories, onBack }: RecurringViewPro
 
       <FormSheet
         isOpen={showForm}
-        title="New Recurring Payment"
-        submitLabel="Save Recurring"
+        title={editingItem ? 'Edit Recurring Payment' : 'New Recurring Payment'}
+        submitLabel={editingItem ? 'Update Recurring' : 'Save Recurring'}
         onClose={resetForm}
         onSubmit={handleSave}
       >

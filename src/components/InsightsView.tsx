@@ -5,6 +5,7 @@ import { Info, Sparkles, TrendingDown, TrendingUp } from 'lucide-react';
 import { db, type Account, type Category, type TransactionRecord } from '../db/schema';
 import { formatINR } from '../utils/currency';
 import { computeInsightsReport, type TimeframeKey } from '../utils/insightsEngine';
+import { getSavedSalaryDay } from '../utils/safeSpend';
 import { FormSheet } from './FormSheet';
 
 interface InsightsViewProps {
@@ -20,6 +21,8 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
 
   const budgets = useLiveQuery(() => db.budgets.toArray(), [], []);
   const investments = useLiveQuery(() => db.investments.toArray(), [], []);
+  const recurring = useLiveQuery(() => db.recurring.toArray(), [], []);
+  const goals = useLiveQuery(() => db.goals.toArray(), [], []);
 
   const report = useMemo(
     () =>
@@ -29,9 +32,12 @@ export function InsightsView({ accounts, categories, transactions }: InsightsVie
         transactions,
         budgets,
         investments,
+        recurring,
+        goals,
+        salaryDayOverride: getSavedSalaryDay(),
         timeframe,
       }),
-    [accounts, categories, transactions, budgets, investments, timeframe]
+    [accounts, categories, transactions, budgets, investments, recurring, goals, timeframe]
   );
 
   const scoreColor =
