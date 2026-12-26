@@ -1,10 +1,25 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Clean centered Rupee emblem in Warm Paper (#FAF8F5) -->
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Subtle translucent card fill -->
     <path
-        android:fillColor="#FAF8F5"
-        android:pathData="M38,34h32v5.5H57.6c1.9,1.7 3.2,4 3.6,6.5H70v5.2h-8.6c-0.7,6.2 -5.4,11 -12.6,11.6L64.5,79h-8.4L40.4,62.3V57h6.9c4.7,0 7.7,-2.2 8.4,-5.8H38V46h17.4c-0.8,-3.9 -3.8,-6.5 -8.9,-6.5H38V34z" />
+        android:fillColor="#1AFAF8F5"
+        android:strokeColor="#FAF8F5"
+        android:strokeWidth="16"
+        android:strokeLineJoin="round"
+        android:pathData="M172,128 H340 A54,54 0 0 1 394,182 V330 A54,54 0 0 1 340,384 H172 A54,54 0 0 1 118,330 V182 A54,54 0 0 1 172,128 Z" />
+    <!-- Mint growth accent dot -->
+    <path
+        android:fillColor="#52B788"
+        android:pathData="M349,162 m-15,0 a15,15 0 1,0 30,0 a15,15 0 1,0 -30,0" />
+    <!-- Crisp Rupee glyph -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FAF8F5"
+        android:strokeWidth="22"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M198,200 H304 M198,240 H294 M230,200 H246 A35,38 0 0 1 246,276 H202 M206,278 L286,336" />
 </vector>
