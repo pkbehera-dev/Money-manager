@@ -1124,6 +1124,9 @@ export function MoreTab({
         <p className="text-[11px] text-[#78716C] tabular-nums">
           Last updated: {LAST_UPDATED_LABEL}
         </p>
+        <p className="text-[11px] font-medium text-[#1B4332]">
+          Made with ❤️ in India 🇮🇳 • Built for ₹, EMIs, SIPs, FDs &amp; EPF
+        </p>
       </div>
     </div>
   );

@@ -331,6 +331,10 @@ export function HelpFaqView({
         </div>
         <ChevronRight size={18} className="text-[#78716C] shrink-0" />
       </button>
+
+      <p className="text-center text-[11px] text-[#78716C] pt-1">
+        Made with ❤️ in India 🇮🇳 • Designed for Indian personal finance
+      </p>
     </div>
   );
 }

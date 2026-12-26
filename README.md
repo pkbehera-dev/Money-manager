@@ -4,6 +4,8 @@ A **100% local-first, offline** personal finance manager for **Android** (built 
 
 Your data never leaves your device — no login, no backend server, no analytics, and no tracking.
 
+**Made in India 🇮🇳** · Built for Indian personal finance (`₹`, EMIs, SIPs, FDs, EPF)
+
 **Latest Release:** [GitHub Releases](https://github.com/pkbehera-dev/Money-manager/releases) · **License:** [MIT](./LICENSE)
 
 ---
@@ -94,4 +96,4 @@ Please include the app version (`More → Help & FAQ`) and Android version/devic
 
 ## License
 
-Released under the [MIT License](./LICENSE) © 2026 Pradyumna Behera.
+Released under the [MIT License](./LICENSE) © 2026 Pradyumna Behera · Made in India 🇮🇳.
