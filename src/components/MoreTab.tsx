@@ -22,8 +22,6 @@ import {
   Trash2,
   TrendingUp,
   Upload,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import {
   db,
@@ -127,9 +125,6 @@ export function MoreTab({
   onSelectAccount,
 }: MoreTabProps) {
   const [section, setSectionState] = useState<MoreSection>(initialSection);
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
 
   useEffect(() => {
     setSectionState(initialSection);
@@ -170,17 +165,6 @@ export function MoreTab({
   const goals = useLiveQuery(() => db.goals.toArray(), [], []);
   const recurring = useLiveQuery(() => db.recurring.toArray(), [], []);
   const lentBorrowed = useLiveQuery(() => db.lentBorrowed.toArray(), [], []);
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, []);
 
   const resetCatForm = () => {
     setEditingCat(null);
@@ -306,7 +290,6 @@ export function MoreTab({
         mode={section}
         appVersion={APP_VERSION}
         buildCommit={BUILD_COMMIT}
-        lastUpdatedLabel={LAST_UPDATED_LABEL}
         onBack={() => setSection(section === 'privacy' ? 'help' : 'menu')}
         onOpenPrivacy={() => setSection('privacy')}
       />
@@ -802,22 +785,11 @@ export function MoreTab({
 
         {/* App Version & Releases */}
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-sm font-semibold text-[#1C1917]">App Version</p>
-              <p className="text-xs text-[#78716C] tabular-nums">
-                v{APP_VERSION} ({BUILD_COMMIT}) • Built: {LAST_UPDATED_LABEL}
-              </p>
-            </div>
-            <span
-              className={`shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                isOnline
-                  ? 'bg-[#ECFDF5] text-[#15803D]'
-                  : 'bg-[#FFF7ED] text-[#C2410C]'
-              }`}
-            >
-              {isOnline ? 'Online' : 'Offline'}
-            </span>
+          <div>
+            <p className="text-sm font-semibold text-[#1C1917]">App Version</p>
+            <p className="text-xs text-[#78716C] tabular-nums">
+              v{APP_VERSION} ({BUILD_COMMIT}) • Built: {LAST_UPDATED_LABEL}
+            </p>
           </div>
 
           <a
@@ -831,7 +803,7 @@ export function MoreTab({
           </a>
 
           <p className="text-[11px] text-[#78716C]">
-            This app runs 100% offline. Installing a newer APK update keeps all your local data safely on this device.
+            Runs 100% offline. Installing a newer APK keeps all your local data safely on this device.
           </p>
         </div>
 
@@ -1103,29 +1075,13 @@ export function MoreTab({
         </div>
       ))}
 
-      {/* Online / Offline & Version Footer */}
-      <div className="rounded-2xl bg-[#F4F0EA] border border-[#E8E3DC] px-4 py-3 space-y-1.5 text-xs text-[#78716C]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            {isOnline ? (
-              <>
-                <Wifi size={15} className="text-[#15803D]" />
-                <span className="font-medium text-[#15803D]">Online</span>
-              </>
-            ) : (
-              <>
-                <WifiOff size={15} className="text-[#C2410C]" />
-                <span className="font-medium text-[#C2410C]">Offline</span>
-              </>
-            )}
-          </div>
-          <span className="font-medium tabular-nums">v{APP_VERSION} ({BUILD_COMMIT})</span>
-        </div>
-        <p className="text-[11px] text-[#78716C] tabular-nums">
-          Last updated: {LAST_UPDATED_LABEL}
+      {/* Clean Minimal Footer */}
+      <div className="pt-2 pb-1 text-center space-y-1">
+        <p className="text-xs font-medium text-[#1B4332]">
+          Made with ❤️ in India 🇮🇳
         </p>
-        <p className="text-[11px] font-medium text-[#1B4332]">
-          Made with ❤️ in India 🇮🇳 • Built for ₹, EMIs, SIPs, FDs &amp; EPF
+        <p className="text-[11px] text-[#78716C] tabular-nums">
+          Money Manager • v{APP_VERSION}
         </p>
       </div>
     </div>

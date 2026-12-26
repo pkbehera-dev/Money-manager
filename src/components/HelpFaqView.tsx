@@ -14,7 +14,6 @@ interface HelpFaqViewProps {
   mode: 'help' | 'privacy';
   appVersion: string;
   buildCommit: string;
-  lastUpdatedLabel: string;
   onBack: () => void;
   onOpenPrivacy: () => void;
 }
@@ -73,7 +72,6 @@ export function HelpFaqView({
   mode,
   appVersion,
   buildCommit,
-  lastUpdatedLabel,
   onBack,
   onOpenPrivacy,
 }: HelpFaqViewProps) {
@@ -198,9 +196,7 @@ export function HelpFaqView({
         </button>
         <div>
           <h1 className="text-lg font-bold text-[#1C1917] leading-tight">Help &amp; FAQ</h1>
-          <p className="text-[11px] text-[#78716C] tabular-nums">
-            v{appVersion} ({buildCommit}) • {lastUpdatedLabel}
-          </p>
+          <p className="text-[11px] text-[#78716C]">Guides, updates &amp; support</p>
         </div>
       </div>
 
