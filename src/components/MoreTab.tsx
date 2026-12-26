@@ -17,6 +17,7 @@ import {
   PieChart,
   Plus,
   Settings,
+  Share2,
   ShieldCheck,
   Tag,
   Trash2,
@@ -65,6 +66,7 @@ import {
   savePinLock,
   setBiometricEnabled,
 } from './AppLockGate';
+import { Share } from '@capacitor/share';
 import { requestNativeNotificationPermission, syncNativeReminderNotification } from '../utils/nativeNotifications';
 import { hapticTap } from '../utils/haptics';
 import {
@@ -1076,12 +1078,42 @@ export function MoreTab({
       ))}
 
       {/* Clean Minimal Footer */}
-      <div className="pt-2 pb-1 text-center space-y-1">
-        <p className="text-xs font-medium text-[#1B4332]">
-          Made with ❤️ in India 🇮🇳
+      <div className="pt-4 pb-2 flex flex-col items-center text-center gap-1.5">
+        <button
+          type="button"
+          onClick={async () => {
+            hapticTap();
+            const shareText =
+              'Check out Money Manager — a 100% offline, privacy-first personal finance app made for India (₹, EMIs, SIPs, FDs, EPF): https://github.com/pkbehera-dev/Money-manager/releases';
+            try {
+              await Share.share({
+                title: 'Money Manager',
+                text: shareText,
+                dialogTitle: 'Share Money Manager',
+              });
+            } catch {
+              // user dismissed or unsupported
+            }
+          }}
+          className="mb-1.5 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FFFFFF] border border-[#E8E3DC] text-xs font-semibold text-[#1B4332] active:scale-[0.97] transition-transform"
+        >
+          <Share2 size={14} />
+          <span>Share with Friends</span>
+        </button>
+        <p className="text-xs text-[#78716C]">
+          Made with <span className="text-[#C2410C]">❤️</span> by{' '}
+          <a
+            href="https://pradyumna.in"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-[#1C1917] underline decoration-[#E8E3DC] underline-offset-2 hover:text-[#1B4332]"
+          >
+            Pradyumna
+          </a>
         </p>
-        <p className="text-[11px] text-[#78716C] tabular-nums">
-          Money Manager • v{APP_VERSION}
+        <p className="text-xs text-[#78716C]">for India 🇮🇳</p>
+        <p className="text-[11px] text-[#A8A29E] tabular-nums pt-0.5">
+          Money Manager · v{APP_VERSION}
         </p>
       </div>
     </div>

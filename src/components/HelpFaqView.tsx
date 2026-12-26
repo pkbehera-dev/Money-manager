@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Share } from '@capacitor/share';
 import {
   ArrowLeft,
   ChevronDown,
@@ -6,6 +7,7 @@ import {
   ExternalLink,
   GitBranch,
   Mail,
+  Share2,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -328,9 +330,41 @@ export function HelpFaqView({
         <ChevronRight size={18} className="text-[#78716C] shrink-0" />
       </button>
 
-      <p className="text-center text-[11px] text-[#78716C] pt-1">
-        Made with ❤️ in India 🇮🇳 • Designed for Indian personal finance
-      </p>
+      <div className="pt-3 pb-1 flex flex-col items-center text-center gap-1.5">
+        <button
+          type="button"
+          onClick={async () => {
+            try {
+              await Share.share({
+                title: 'Money Manager',
+                text: 'Check out Money Manager — a 100% offline, privacy-first personal finance app made for India (₹, EMIs, SIPs, FDs, EPF): https://github.com/pkbehera-dev/Money-manager/releases',
+                dialogTitle: 'Share Money Manager',
+              });
+            } catch {
+              // user dismissed or unsupported
+            }
+          }}
+          className="mb-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FFFFFF] border border-[#E8E3DC] text-xs font-semibold text-[#1B4332] active:scale-[0.97] transition-transform"
+        >
+          <Share2 size={14} />
+          <span>Share with Friends</span>
+        </button>
+        <p className="text-xs text-[#78716C]">
+          Made with <span className="text-[#C2410C]">❤️</span> by{' '}
+          <a
+            href="https://pradyumna.in"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-[#1C1917] underline decoration-[#E8E3DC] underline-offset-2 hover:text-[#1B4332]"
+          >
+            Pradyumna
+          </a>
+        </p>
+        <p className="text-xs text-[#78716C]">for India 🇮🇳</p>
+        <p className="text-[11px] text-[#A8A29E] tabular-nums pt-0.5">
+          Money Manager · v{appVersion}
+        </p>
+      </div>
     </div>
   );
 }
