@@ -352,7 +352,7 @@ export function HelpFaqView({
         <p className="text-xs text-[#78716C]">
           Made with <span className="text-[#C2410C]">❤️</span> by{' '}
           <a
-            href="https://pradyumna.in"
+            href="https://pkbehera.in"
             target="_blank"
             rel="noopener noreferrer"
             className="font-semibold text-[#1C1917] underline decoration-[#E8E3DC] underline-offset-2 hover:text-[#1B4332]"
