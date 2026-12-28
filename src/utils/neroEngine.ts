@@ -1176,11 +1176,15 @@ export function parseQuickTransaction(
     input.includes('->') ||
     input.includes('→');
 
+  // Strip payment-method phrases like "credit card" before checking income keywords
+  // so "180 breakfast credit card" is NEVER misclassified as Income.
+  const lowerWithoutCardPhrases = lower.replace(/\b(credit\s*cards?|creditcard|debit\s*cards?)\b/g, ' ');
+
   const isIncome =
     !isTransfer &&
     (hasPlusPrefix ||
-      /\b(salary|income|earned|received|credit|credited|bonus|freelance|refund|cashback|dividend|interest|stipend)\b/.test(
-        lower
+      /\b(salary|income|earned|received|credited|bonus|freelance|refund|cashback|dividend|interest|stipend)\b/.test(
+        lowerWithoutCardPhrases
       ));
 
   const findAccountByText = (text: string) => {
@@ -1242,11 +1246,30 @@ export function parseQuickTransaction(
     return undefined;
   };
 
-  const cleanNote = input
-    .replace(amtMatch[0], '')
-    .replace(/\b(yesterday|today|via|using|from|on|rs\.?|inr)\b/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const stripMatchedAccountAndRails = (text: string, matched?: Account): string => {
+    let s = text
+      .replace(amtMatch[0], ' ')
+      .replace(/\b(yesterday|today|via|using|from|on|with|by|rs\.?|inr)\b/gi, ' ')
+      .replace(/\b(credit\s*cards?|creditcard|debit\s*cards?|cards?|cc|upi|gpay|phonepe|paytm|cash|bank|account)\b/gi, ' ');
+
+    if (matched) {
+      const fullEsc = matched.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      s = s.replace(new RegExp(fullEsc, 'gi'), ' ');
+      const words = matched.name
+        .split(/\s+/)
+        .filter((w) => w.length >= 3 && !['bank', 'savings', 'saving', 'account', 'card', 'credit'].includes(w.toLowerCase()));
+      for (const w of words) {
+        const wEsc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        s = s.replace(new RegExp(`\\b${wEsc}\\b`, 'gi'), ' ');
+      }
+    }
+
+    const collapsed = s.replace(/\s+/g, ' ').replace(/^[\s\-–—,:•]+|[\s\-–—,:•]+$/g, '').trim();
+    if (!collapsed) return '';
+    return collapsed.charAt(0).toUpperCase() + collapsed.slice(1);
+  };
+
+  const cleanNote = stripMatchedAccountAndRails(input);
 
   if (isTransfer) {
     const parts = input.split(/\bto\b|->|→/i);
@@ -1326,6 +1349,7 @@ export function parseQuickTransaction(
     activeAccounts[0];
 
   const matchedCat = matchCategory(txType);
+  const refinedNote = stripMatchedAccountAndRails(input, matchedAcc);
 
   return {
     type: txType,
@@ -1333,7 +1357,7 @@ export function parseQuickTransaction(
     accountId: matchedAcc.id!,
     categoryId: matchedCat?.id,
     date: parsedDate,
-    note: cleanNote,
+    note: refinedNote,
     summary: `${txType} ${formatINR(amtDec)}${matchedCat ? ` • ${matchedCat.name}` : ''} • ${matchedAcc.name}${dateLabel}`,
   };
 }

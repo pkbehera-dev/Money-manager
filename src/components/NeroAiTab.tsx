@@ -143,7 +143,7 @@ export function NeroAiTab() {
   return (
     <div className="flex flex-col pt-14 pb-44 space-y-3">
       {/* Fixed Top Header */}
-      <div className="fixed top-0 inset-x-0 z-30 bg-[#FAF8F5]/95 backdrop-blur-md border-b border-[#E8E3DC]/80 px-4 py-2.5">
+      <div className="fixed top-0 inset-x-0 z-30 bg-[#FAF8F5]/95 backdrop-blur-md border-b border-[#E8E3DC]/80 px-2.5 sm:px-4 py-2.5">
         <div className="mx-auto max-w-lg flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-[#1B4332] text-[#FAF8F5] flex items-center justify-center">
@@ -313,7 +313,7 @@ export function NeroAiTab() {
 
       {/* Fixed Bottom Quick-Tap Prompt Chips + Input Bar */}
       <div
-        className={`fixed inset-x-0 z-30 bg-[#FAF8F5]/95 backdrop-blur-md border-t border-[#E8E3DC] px-4 py-2 ${
+        className={`fixed inset-x-0 z-30 bg-[#FAF8F5]/95 backdrop-blur-md border-t border-[#E8E3DC] px-2.5 sm:px-4 py-2 ${
           keyboardOpen ? 'bottom-0' : 'bottom-[calc(68px+env(safe-area-inset-bottom))]'
         }`}
       >

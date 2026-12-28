@@ -9,6 +9,7 @@ import type {
   TransactionRecord,
 } from '../db/schema';
 import { formatINR, toDecimal } from './currency';
+import { getCreditCardBillSplit } from './cardDates';
 
 export const SALARY_DAY_STORAGE_KEY = 'mm_salary_day';
 
@@ -302,15 +303,19 @@ export function calculateSafeToday(params: {
       }
     } else if (acc.type === 'Credit Card') {
       if (!acc.dueDate) continue;
+      const split = getCreditCardBillSplit(acc, transactions, today);
+      if (split.currentBillDue.lessThanOrEqualTo(0)) continue;
       const due = nextClampedDayOfMonth(acc.dueDate, today);
       if (due <= horizonDateObj) {
         obligations.push({
           label: `${acc.name} bill`,
-          amount: bal,
+          amount: split.currentBillDue,
           date: toLocalIso(due),
           daysLeft: Math.max(0, diffDays(today, due)),
           kind: 'card',
-          meta: 'Credit Card',
+          meta: split.unbilledAmount.greaterThan(0)
+            ? `Unbilled ${fmt(split.unbilledAmount)} next stmt`
+            : 'Credit Card',
         });
       }
     }

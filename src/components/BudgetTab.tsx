@@ -6,11 +6,13 @@ import {
   addOrWithdrawGoalMoneyAtomic,
   db,
   type Budget,
+  type BudgetPeriod,
   type Category,
   type GoalRecord,
   type TransactionRecord,
 } from '../db/schema';
 import { formatINR, isValidPositiveAmount, toDecimal } from '../utils/currency';
+import { toLocalIsoDate } from '../utils/cardDates';
 import { CategoryIcon } from '../utils/icons';
 import { compressIconFromUrl } from '../utils/iconCompress';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -26,6 +28,45 @@ interface BudgetTabProps {
   onBack?: () => void;
 }
 
+const BUDGET_PERIODS: BudgetPeriod[] = ['Daily', 'Weekly', 'Monthly', 'Yearly'];
+
+function getBudgetWindow(period: BudgetPeriod, now: Date): {
+  label: string;
+  startIso: string;
+  endIso: string;
+  daysLeft: number;
+} {
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const todayIso = toLocalIsoDate(today);
+
+  if (period === 'Daily') {
+    return { label: 'Today', startIso: todayIso, endIso: todayIso, daysLeft: 1 };
+  }
+  if (period === 'Weekly') {
+    const dayOfWeek = (today.getDay() + 6) % 7; // Mon = 0 .. Sun = 6
+    const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - dayOfWeek);
+    const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    const daysLeft = Math.max(1, 7 - dayOfWeek);
+    return { label: 'This week', startIso: toLocalIsoDate(start), endIso: toLocalIsoDate(end), daysLeft };
+  }
+  if (period === 'Yearly') {
+    const start = new Date(today.getFullYear(), 0, 1);
+    const end = new Date(today.getFullYear(), 11, 31);
+    const daysLeft = Math.max(1, Math.round((end.getTime() - today.getTime()) / 86400000) + 1);
+    return { label: `${today.getFullYear()}`, startIso: toLocalIsoDate(start), endIso: toLocalIsoDate(end), daysLeft };
+  }
+  // Monthly (default)
+  const start = new Date(today.getFullYear(), today.getMonth(), 1);
+  const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+  const daysLeft = Math.max(1, end.getDate() - today.getDate() + 1);
+  return {
+    label: today.toLocaleString('en-IN', { month: 'short', year: 'numeric' }),
+    startIso: toLocalIsoDate(start),
+    endIso: toLocalIsoDate(end),
+    daysLeft,
+  };
+}
+
 export function BudgetTab({
   categories,
   transactions,
@@ -37,6 +78,7 @@ export function BudgetTab({
   const [showSheet, setShowSheet] = useState(false);
   const [sheetCatId, setSheetCatId] = useState<number>(0);
   const [sheetLimit, setSheetLimit] = useState('');
+  const [sheetPeriod, setSheetPeriod] = useState<BudgetPeriod>('Monthly');
   const [confirmDeleteBudget, setConfirmDeleteBudget] = useState<Budget | null>(null);
 
   // Goals state
@@ -63,17 +105,20 @@ export function BudgetTab({
   const [moneyAccountId, setMoneyAccountId] = useState<number>(0);
 
   const expenseCategories = categories.filter((c) => c.type === 'Expense');
-  const currentMonth = new Date().toISOString().slice(0, 7);
-
+  const now = new Date();
   const budgetMap = new Map(budgets.map((b) => [b.categoryId, b]));
+  const budgetedCategories = expenseCategories.filter((c) => c.id !== undefined && budgetMap.has(c.id));
 
-  const spentByCategory = new Map<number, Decimal>();
-  for (const tx of transactions) {
-    if (tx.type === 'Expense' && tx.categoryId && tx.date.startsWith(currentMonth)) {
-      const prev = spentByCategory.get(tx.categoryId) ?? new Decimal(0);
-      spentByCategory.set(tx.categoryId, prev.plus(toDecimal(tx.amount)));
-    }
-  }
+  const getSpentForWindow = (catId: number, startIso: string, endIso: string): Decimal =>
+    transactions
+      .filter(
+        (tx) =>
+          tx.type === 'Expense' &&
+          tx.categoryId === catId &&
+          tx.date >= startIso &&
+          tx.date <= endIso
+      )
+      .reduce((sum, tx) => sum.plus(toDecimal(tx.amount)), new Decimal(0));
 
   const handleSaveSheet = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,12 +127,22 @@ export function BudgetTab({
     const existing = budgetMap.get(targetCatId);
     const normalized = toDecimal(sheetLimit).toFixed(2);
     if (existing?.id) {
-      await db.budgets.update(existing.id, { limit: normalized, updatedAt: Date.now() });
+      await db.budgets.update(existing.id, {
+        limit: normalized,
+        period: sheetPeriod,
+        updatedAt: Date.now(),
+      });
     } else {
-      await db.budgets.add({ categoryId: targetCatId, limit: normalized, updatedAt: Date.now() });
+      await db.budgets.add({
+        categoryId: targetCatId,
+        limit: normalized,
+        period: sheetPeriod,
+        updatedAt: Date.now(),
+      });
     }
     setShowSheet(false);
     setSheetLimit('');
+    setSheetPeriod('Monthly');
   };
 
   return (
@@ -126,8 +181,10 @@ export function BudgetTab({
                 setGoalDate('');
                 setShowGoalSheet(true);
               } else {
-                setSheetCatId(expenseCategories[0]?.id ?? 0);
+                const firstUnbudgeted = expenseCategories.find((c) => c.id !== undefined && !budgetMap.has(c.id));
+                setSheetCatId(firstUnbudgeted?.id ?? expenseCategories[0]?.id ?? 0);
                 setSheetLimit('');
+                setSheetPeriod('Monthly');
                 setShowSheet(true);
               }
             }}
@@ -327,23 +384,52 @@ export function BudgetTab({
             Manage Categories
           </button>
         </div>
+      ) : budgetedCategories.length === 0 ? (
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-8 text-center space-y-3">
+          <div className="mx-auto w-12 h-12 rounded-2xl bg-[#F4F0EA] border border-[#E8E3DC] flex items-center justify-center text-[#1B4332]">
+            <PieChart size={22} />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-[#1C1917]">No budgets set yet</p>
+            <p className="text-xs text-[#78716C]">
+              Only categories with a budget appear here. Tap below to set a Daily, Weekly, Monthly, or Yearly limit.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSheetCatId(expenseCategories[0]?.id ?? 0);
+              setSheetLimit('');
+              setSheetPeriod('Monthly');
+              setShowSheet(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold transition"
+          >
+            <Plus size={14} />
+            Set First Budget
+          </button>
+        </div>
       ) : (
         <div className="space-y-3">
-          {expenseCategories.map((cat) => {
+          {budgetedCategories.map((cat) => {
             const catId = cat.id!;
-            const budget = budgetMap.get(catId);
-            const spent = spentByCategory.get(catId) ?? new Decimal(0);
-            const limitDec = budget ? toDecimal(budget.limit) : null;
-            const pct =
-              limitDec && limitDec.greaterThan(0)
-                ? Math.min(100, spent.div(limitDec).times(100).toNumber())
-                : 0;
-            const isOver = limitDec ? spent.greaterThan(limitDec) : false;
+            const budget = budgetMap.get(catId)!;
+            const period: BudgetPeriod = budget.period ?? 'Monthly';
+            const win = getBudgetWindow(period, now);
+            const spent = getSpentForWindow(catId, win.startIso, win.endIso);
+            const limitDec = toDecimal(budget.limit);
+            const rawPct = limitDec.greaterThan(0)
+              ? spent.div(limitDec).times(100).toNumber()
+              : 0;
+            const pct = Math.min(100, Math.max(0, rawPct));
+            const isOver = spent.greaterThan(limitDec);
+            const remaining = Decimal.max(0, limitDec.minus(spent));
+            const safePerDay = period === 'Daily' ? remaining : remaining.div(win.daysLeft);
 
             return (
               <div
                 key={catId}
-                className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3"
+                className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3.5 space-y-2.5"
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -351,28 +437,34 @@ export function BudgetTab({
                       <CategoryIcon icon={cat.icon} color={cat.color} size={18} />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-[#1C1917] truncate">{cat.name}</p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-sm font-semibold text-[#1C1917] truncate">{cat.name}</p>
+                        <span className="px-1.5 py-0.5 rounded-md bg-[#F4F0EA] border border-[#E8E3DC] text-[10px] font-medium text-[#78716C]">
+                          {period}
+                        </span>
+                      </div>
                       <p className="text-xs text-[#78716C] tabular-nums">
-                        Spent: <span className="text-[#1C1917] font-medium">{formatINR(spent)}</span>
-                        {limitDec ? ` / ${formatINR(limitDec)}` : ' • No limit set'}
+                        <span className="text-[#1C1917] font-medium">{formatINR(spent)}</span> / {formatINR(limitDec)}
+                        <span className="text-[#A8A29E]"> · {win.label}</span>
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
                         setSheetCatId(catId);
-                        setSheetLimit(budget?.limit ?? '');
+                        setSheetLimit(budget.limit);
+                        setSheetPeriod(budget.period ?? 'Monthly');
                         setShowSheet(true);
                       }}
                       className="p-1.5 rounded-lg text-[#78716C] hover:text-[#1C1917] hover:bg-[#F4F0EA]"
-                      aria-label="Set budget limit"
+                      aria-label="Edit budget limit"
                     >
                       <Edit2 size={15} />
                     </button>
-                    {budget?.id && (
+                    {budget.id && (
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteBudget(budget)}
@@ -385,23 +477,33 @@ export function BudgetTab({
                   </div>
                 </div>
 
-                {limitDec && (
-                  <div className="space-y-1">
-                    <div className="h-2 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
-                      <div
-                        className={`h-full rounded-full transition-all ${
-                          isOver ? 'bg-[#C2410C]' : pct > 80 ? 'bg-amber-600' : 'bg-[#1B4332]'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    {isOver && (
-                      <p className="text-[11px] font-medium text-[#C2410C] bg-[#FFF7ED] inline-block px-2 py-0.5 rounded-md tabular-nums">
-                        Over budget by {formatINR(spent.minus(limitDec))}
-                      </p>
-                    )}
+                <div className="space-y-1.5">
+                  <div className="h-2 w-full rounded-full bg-[#F4F0EA] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        isOver ? 'bg-[#C2410C]' : rawPct >= 80 ? 'bg-[#B45309]' : 'bg-[#1B4332]'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
                   </div>
-                )}
+                  <p
+                    className={`text-[11px] tabular-nums ${
+                      isOver
+                        ? 'font-medium text-[#C2410C]'
+                        : rawPct >= 80
+                          ? 'font-medium text-[#B45309]'
+                          : 'text-[#78716C]'
+                    }`}
+                  >
+                    {isOver
+                      ? `Over budget by ${formatINR(spent.minus(limitDec))} (${rawPct.toFixed(0)}%) — pause spending here.`
+                      : rawPct >= 80
+                        ? `${formatINR(remaining)} left (${rawPct.toFixed(0)}% used) — close to limit.`
+                        : period === 'Daily'
+                          ? `${formatINR(remaining)} left today (${rawPct.toFixed(0)}% used).`
+                          : `${formatINR(remaining)} left · ~${formatINR(safePerDay)}/day for ${win.daysLeft}d.`}
+                  </p>
+                </div>
               </div>
             );
           })}
@@ -410,11 +512,32 @@ export function BudgetTab({
 
       <FormSheet
         isOpen={showSheet}
-        title="Set Monthly Budget"
+        title="Set Category Budget"
         submitLabel="Save Limit"
         onClose={() => setShowSheet(false)}
         onSubmit={handleSaveSheet}
       >
+        <div>
+          <label className="block text-[11px] font-medium text-[#78716C] mb-1">
+            Period
+          </label>
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC]">
+            {BUDGET_PERIODS.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setSheetPeriod(p)}
+                className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                  sheetPeriod === p
+                    ? 'bg-[#FFFFFF] text-[#1B4332] border border-[#E8E3DC]'
+                    : 'text-[#78716C] hover:text-[#1C1917]'
+                }`}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+        </div>
         <div>
           <label className="block text-[11px] font-medium text-[#78716C] mb-1">
             For (Category)
@@ -433,7 +556,7 @@ export function BudgetTab({
         </div>
         <div>
           <label className="block text-[11px] font-medium text-[#78716C] mb-1">
-            Monthly Limit Amount (₹)
+            {sheetPeriod} Limit Amount (₹)
           </label>
           <AmountInput
             value={sheetLimit}

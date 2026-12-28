@@ -53,10 +53,13 @@ export interface TransactionRecord {
   createdAt: number;
 }
 
+export type BudgetPeriod = 'Daily' | 'Weekly' | 'Monthly' | 'Yearly';
+
 export interface Budget {
   id?: number;
   categoryId: number;
   limit: string;
+  period?: BudgetPeriod; // defaults to 'Monthly' for existing records
   updatedAt: number;
 }
 

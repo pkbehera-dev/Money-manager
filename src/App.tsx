@@ -301,7 +301,7 @@ export function App() {
         </div>
       )}
 
-      <main className="mx-auto max-w-lg px-4 pt-6">
+      <main className="mx-auto max-w-lg px-2.5 sm:px-4 pt-5">
         {activeTab === 'home' && selectedAccountId !== null && safeAccounts.find((a) => a.id === selectedAccountId) ? (
           <AccountDetailView
             account={safeAccounts.find((a) => a.id === selectedAccountId)!}

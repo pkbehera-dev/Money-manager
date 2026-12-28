@@ -7,9 +7,10 @@ import {
   payLoanEmiAtomic,
   type Account,
   type AccountType,
+  type TransactionRecord,
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
-import { getNextMonthlyDateInfo } from '../utils/cardDates';
+import { getCreditCardBillSplit, getNextMonthlyDateInfo } from '../utils/cardDates';
 import { compressIconFromUrl } from '../utils/iconCompress';
 import { calculateLoanSummary } from '../utils/loan';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -18,11 +19,17 @@ import { AmountInput } from './AmountInput';
 
 interface AccountsCardsViewProps {
   accounts: Account[];
+  transactions?: TransactionRecord[];
   onBack: () => void;
   onSelectAccount?: (accountId: number) => void;
 }
 
-export function AccountsCardsView({ accounts, onBack, onSelectAccount }: AccountsCardsViewProps) {
+export function AccountsCardsView({
+  accounts,
+  transactions = [],
+  onBack,
+  onSelectAccount,
+}: AccountsCardsViewProps) {
   const [showForm, setShowForm] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [editingAcc, setEditingAcc] = useState<Account | null>(null);
@@ -212,11 +219,19 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
               <p className="text-sm font-medium text-[#1C1917] break-words">
                 {acc.name} {acc.last4 ? `••${acc.last4}` : ''}
               </p>
-              {acc.type === 'Credit Card' ? (
+              {acc.type === 'Credit Card' ? (() => {
+                const split = getCreditCardBillSplit(acc, transactions);
+                return (
                 <div className="space-y-1 mt-0.5">
                   <p className="text-[11px] text-[#78716C] tabular-nums">
                     Limit: {acc.cardLimit ? formatINR(acc.cardLimit) : '—'}
                   </p>
+                  {acc.statementDay && split.unbilledAmount.greaterThan(0) && (
+                    <p className="text-[11px] text-[#78716C] tabular-nums">
+                      Bill: <span className="font-semibold text-[#1C1917]">{formatINR(split.currentBillDue)}</span>
+                      {' • '}Unbilled: <span className="font-medium text-[#B45309]">{formatINR(split.unbilledAmount)}</span>
+                    </p>
+                  )}
                   {(acc.statementDay || acc.dueDate) && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {acc.statementDay && (() => {
@@ -229,7 +244,7 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
                       })()}
                       {acc.dueDate && (() => {
                         const due = getNextMonthlyDateInfo(acc.dueDate);
-                        const urgent = due.daysLeft <= 5;
+                        const urgent = due.daysLeft <= 5 && split.currentBillDue.greaterThan(0);
                         return (
                           <span
                             className={`px-2 py-0.5 rounded-md border text-[10px] tabular-nums ${
@@ -245,7 +260,8 @@ export function AccountsCardsView({ accounts, onBack, onSelectAccount }: Account
                     </div>
                   )}
                 </div>
-              ) : (
+                );
+              })() : (
                 <p className="text-xs text-[#78716C]">{acc.type}</p>
               )}
             </div>

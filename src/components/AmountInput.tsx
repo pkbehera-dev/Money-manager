@@ -28,7 +28,12 @@ export function AmountInput({
           value={value}
           placeholder={placeholder}
           required={required}
-          onClick={() => setOpen(true)}
+          onClick={() => {
+            if (document.activeElement instanceof HTMLElement && !(document.activeElement as HTMLInputElement).readOnly) {
+              document.activeElement.blur();
+            }
+            setOpen(true);
+          }}
           onFocus={() => setOpen(true)}
           className={`cursor-pointer tabular-nums ${
             open ? 'ring-2 ring-[#1B4332] border-[#1B4332]' : ''

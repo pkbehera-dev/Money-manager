@@ -24,11 +24,11 @@ const GITHUB_REPO = 'https://github.com/pkbehera-dev/Money-manager';
 const SUPPORT_EMAIL = 'hello@pkbehera.in';
 
 const WHATS_NEW_ITEMS = [
-  'Instant 0ms tab switches (removed lazy loading), smooth tab & sub-screen animations, and Material 3 active nav pill.',
-  'Native Android polish: Back button closes any modal/dialog first, keyboard hides bottom nav, Splash Screen waits for local data, and Save/Delete haptics.',
-  'Fixed Fingerprint Unlock double/triple prompt and NERO AI fixed header, input bar, and long text wrapping.',
-  'Synced Safe Today rupee figure across Dashboard, Insights, and NERO AI, plus fixed Loan/Bill routing.',
-  'Added Edit button for Recurring items, categorized More menu, and refreshed Notifications page.',
+  'Last 7 Days Spending bar chart & compact Income / Expense / Safe Today cards with % vs last month.',
+  'Daily, Weekly, Monthly & Yearly budgets with per-budget insights (unbudgeted categories hidden).',
+  'Credit Card Statement vs Unbilled split — post-statement purchases roll to next statement & sync with Safe Today.',
+  'Fixed EMI 1-day-early dates, >1-month back-EMI paid count, and 0% EMI final schedule row accuracy.',
+  'Fixed Quick Add "credit card" expense bug & smarter note extraction, keyboard overlap, and FAB hiding.',
 ];
 
 const FAQ_ITEMS = [
@@ -153,7 +153,7 @@ export function HelpFaqView({
           <section className="space-y-1">
             <h2 className="text-sm font-semibold text-[#1C1917]">7. Offline Operation</h2>
             <p className="text-[#78716C]">
-              All app code and assets are bundled directly inside the Android application so it operates fully offline. No personal financial records are ever transmitted over the network.
+              All app code and assets are bundled directly inside the Android application so it operates fully offline. External links (GitHub Releases, Issues, pkbehera.in, and Share) open only when you explicitly tap them. No personal financial records are ever transmitted over the network.
             </p>
           </section>
 
@@ -172,7 +172,7 @@ export function HelpFaqView({
           </section>
 
           <p className="text-[11px] text-[#78716C] pt-2 border-t border-[#E8E3DC] tabular-nums">
-            Effective date: 25 Dec 2026 • App v{appVersion} ({buildCommit})
+            Effective date: 28 Dec 2026 • App v{appVersion} ({buildCommit})
           </p>
         </div>
       </div>

@@ -73,6 +73,9 @@ export function HomeTab({
 }: HomeTabProps) {
   const nowLocal = new Date();
   const currentMonth = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}`;
+  const prevMonthDate = new Date(nowLocal.getFullYear(), nowLocal.getMonth() - 1, 1);
+  const lastMonth = `${prevMonthDate.getFullYear()}-${String(prevMonthDate.getMonth() + 1).padStart(2, '0')}`;
+
   const monthlyIncome = transactions
     .filter((t) => t.type === 'Income' && t.date.startsWith(currentMonth))
     .reduce((sum, t) => sum.plus(toDecimal(t.amount)), new Decimal(0));
@@ -80,6 +83,21 @@ export function HomeTab({
   const monthlyExpense = transactions
     .filter((t) => t.type === 'Expense' && t.date.startsWith(currentMonth))
     .reduce((sum, t) => sum.plus(toDecimal(t.amount)), new Decimal(0));
+
+  const lastMonthIncome = transactions
+    .filter((t) => t.type === 'Income' && t.date.startsWith(lastMonth))
+    .reduce((sum, t) => sum.plus(toDecimal(t.amount)), new Decimal(0));
+
+  const lastMonthExpense = transactions
+    .filter((t) => t.type === 'Expense' && t.date.startsWith(lastMonth))
+    .reduce((sum, t) => sum.plus(toDecimal(t.amount)), new Decimal(0));
+
+  const calcDeltaPct = (cur: Decimal, prev: Decimal): number | null => {
+    if (prev.lessThanOrEqualTo(0)) return null;
+    return cur.minus(prev).div(prev).times(100).toDecimalPlaces(0).toNumber();
+  };
+  const incomeDeltaPct = calcDeltaPct(monthlyIncome, lastMonthIncome);
+  const expenseDeltaPct = calcDeltaPct(monthlyExpense, lastMonthExpense);
 
   const recentTransactions = [...transactions]
     .sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.createdAt - a.createdAt))
@@ -125,8 +143,18 @@ export function HomeTab({
     }
   });
   const [quickInput, setQuickInput] = useState('');
+  const [quickFocused, setQuickFocused] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [quickFeedback, setQuickFeedback] = useState<{ text: string; ok: boolean } | null>(null);
   const budgets = useLiveQuery(() => db.budgets.toArray(), [], []);
+
+  useEffect(() => {
+    const onKb = (e: Event) => {
+      setKeyboardOpen(Boolean((e as CustomEvent<boolean>).detail));
+    };
+    window.addEventListener('mm-keyboard-open', onKb);
+    return () => window.removeEventListener('mm-keyboard-open', onKb);
+  }, []);
 
   const toggleHeroMode = (mode: 'available' | 'networth') => {
     setHeroMode(mode);
@@ -281,6 +309,31 @@ export function HomeTab({
     privacyMasked,
     now,
   });
+
+  // Last 7 days daily spending (local dates, decimal.js exact)
+  const last7Days = (() => {
+    const totals = new Map<string, Decimal>();
+    for (const t of transactions) {
+      if (t.type !== 'Expense') continue;
+      totals.set(t.date, (totals.get(t.date) ?? new Decimal(0)).plus(toDecimal(t.amount)));
+    }
+    const days: { iso: string; label: string; amount: Decimal; isToday: boolean }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('en-IN', { weekday: 'short' }).slice(0, 2);
+      days.push({
+        iso,
+        label,
+        amount: totals.get(iso) ?? new Decimal(0),
+        isToday: i === 0,
+      });
+    }
+    const total = days.reduce((s, d) => s.plus(d.amount), new Decimal(0));
+    const max = days.reduce((m, d) => (d.amount.greaterThan(m) ? d.amount : m), new Decimal(0));
+    const avg = total.div(7);
+    return { days, total, max, avg };
+  })();
 
   // Combined Credit Card utilization
   const activeCardsWithLimit = accounts.filter(
@@ -457,6 +510,8 @@ export function HomeTab({
                 type="text"
                 placeholder='Quick add: "180 lunch upi" or "500 hdfc to axis"'
                 value={quickInput}
+                onFocus={() => setQuickFocused(true)}
+                onBlur={() => setQuickFocused(false)}
                 onChange={(e) => {
                   setQuickInput(e.target.value);
                   if (quickFeedback) setQuickFeedback(null);
@@ -491,28 +546,54 @@ export function HomeTab({
         );
       })()}
 
-      {/* Monthly Income vs Expense Summary */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4">
-          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#15803D] text-xs font-medium">
-            <ArrowDownLeft size={14} />
-            <span>Income</span>
+      {/* Monthly Income vs Expense Summary (Compact + % vs Last Month) */}
+      <div className="grid grid-cols-2 gap-2.5">
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3">
+          <div className="flex items-center justify-between gap-1">
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#ECFDF5] text-[#15803D] text-[11px] font-medium">
+              <ArrowDownLeft size={13} />
+              <span>Income</span>
+            </div>
+            {incomeDeltaPct !== null && (
+              <span
+                className={`text-[10px] font-semibold tabular-nums ${
+                  incomeDeltaPct >= 0 ? 'text-[#15803D]' : 'text-[#C2410C]'
+                }`}
+              >
+                {incomeDeltaPct >= 0 ? `+${incomeDeltaPct}%` : `${incomeDeltaPct}%`}
+              </span>
+            )}
           </div>
-          <p className="mt-2.5 text-lg font-bold text-[#15803D] tabular-nums">
+          <p className="mt-1.5 text-base font-bold text-[#15803D] tabular-nums">
             {maskINR(monthlyIncome)}
           </p>
-          <p className="text-[11px] text-[#78716C] mt-0.5">This month</p>
+          <p className="text-[10px] text-[#78716C]">
+            {incomeDeltaPct !== null ? 'vs last month' : 'This month'}
+          </p>
         </div>
 
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4">
-          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#FFF7ED] text-[#C2410C] text-xs font-medium">
-            <ArrowUpRight size={14} />
-            <span>Expense</span>
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3">
+          <div className="flex items-center justify-between gap-1">
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF7ED] text-[#C2410C] text-[11px] font-medium">
+              <ArrowUpRight size={13} />
+              <span>Expense</span>
+            </div>
+            {expenseDeltaPct !== null && (
+              <span
+                className={`text-[10px] font-semibold tabular-nums ${
+                  expenseDeltaPct <= 0 ? 'text-[#15803D]' : 'text-[#C2410C]'
+                }`}
+              >
+                {expenseDeltaPct >= 0 ? `+${expenseDeltaPct}%` : `${expenseDeltaPct}%`}
+              </span>
+            )}
           </div>
-          <p className="mt-2.5 text-lg font-bold text-[#C2410C] tabular-nums">
+          <p className="mt-1.5 text-base font-bold text-[#C2410C] tabular-nums">
             {maskINR(monthlyExpense)}
           </p>
-          <p className="text-[11px] text-[#78716C] mt-0.5">This month</p>
+          <p className="text-[10px] text-[#78716C]">
+            {expenseDeltaPct !== null ? 'vs last month' : 'This month'}
+          </p>
         </div>
       </div>
 
@@ -521,15 +602,15 @@ export function HomeTab({
         <button
           type="button"
           onClick={() => setShowSafeBreakdown(true)}
-          className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3 text-left active:scale-[0.98] transition-transform"
+          className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-3 space-y-2 text-left active:scale-[0.98] transition-transform"
         >
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
+              <p className="text-[10px] font-medium uppercase tracking-wider text-[#78716C]">
                 Safe Today
               </p>
               <p
-                className={`text-xl font-bold tabular-nums mt-0.5 ${
+                className={`text-lg font-bold tabular-nums leading-tight mt-0.5 ${
                   safeSpend.shortfall.greaterThan(0) ? 'text-[#C2410C]' : 'text-[#1B4332]'
                 }`}
               >
@@ -578,6 +659,61 @@ export function HomeTab({
             </div>
           )}
         </button>
+
+        {/* Last 7 Days Spending */}
+        <div className="w-full rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-wider text-[#78716C]">
+                Last 7 Days
+              </p>
+              <p className="text-lg font-bold text-[#1C1917] tabular-nums mt-0.5">
+                {maskINR(last7Days.total)}
+              </p>
+            </div>
+            <div className="text-right tabular-nums">
+              <p className="text-xs font-semibold text-[#78716C]">
+                {maskINR(last7Days.avg)}/day
+              </p>
+              <p className="text-[10px] text-[#A8A29E]">7-day avg</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5 items-end h-20 pt-2">
+            {last7Days.days.map((d) => {
+              const pct = last7Days.max.greaterThan(0)
+                ? Math.max(d.amount.greaterThan(0) ? 10 : 4, d.amount.div(last7Days.max).times(100).toNumber())
+                : 4;
+              const isPeak = last7Days.max.greaterThan(0) && d.amount.equals(last7Days.max);
+              return (
+                <div key={d.iso} className="flex flex-col items-center gap-1 h-full justify-end">
+                  <div className="w-full flex-1 flex items-end justify-center">
+                    <div
+                      title={`${d.iso}: ${maskINR(d.amount)}`}
+                      className={`w-full max-w-[26px] rounded-t-md transition-all ${
+                        d.amount.isZero()
+                          ? 'bg-[#F4F0EA]'
+                          : d.isToday
+                            ? 'bg-[#1B4332]'
+                            : isPeak
+                              ? 'bg-[#C2410C]'
+                              : 'bg-[#1B4332]/35'
+                      }`}
+                      style={{ height: `${pct}%` }}
+                    />
+                  </div>
+                  <span
+                    className={`text-[10px] tabular-nums leading-none ${
+                      d.isToday ? 'font-bold text-[#1B4332]' : 'text-[#78716C]'
+                    }`}
+                  >
+                    {d.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
 
         {totalBudgetLimit.greaterThan(0) && (
           <button
@@ -849,15 +985,17 @@ export function HomeTab({
         )}
       </div>
 
-      {/* Floating Action Button (+) */}
-      <button
-        type="button"
-        onClick={onOpenAddTx}
-        aria-label="Add transaction"
-        className="fixed bottom-20 right-5 z-30 w-14 h-14 rounded-full bg-[#1B4332] hover:bg-[#1B4332]/90 active:scale-95 text-[#FAF8F5] border border-[#1B4332] flex items-center justify-center transition"
-      >
-        <Plus size={26} strokeWidth={2.5} />
-      </button>
+      {/* Floating Action Button (+) — hides when Quick Add or soft keyboard is active */}
+      {!quickFocused && !keyboardOpen && !quickInput.trim() && (
+        <button
+          type="button"
+          onClick={onOpenAddTx}
+          aria-label="Add transaction"
+          className="fixed bottom-[calc(80px+env(safe-area-inset-bottom))] right-4 z-30 w-14 h-14 rounded-full bg-[#1B4332] hover:bg-[#1B4332]/90 active:scale-95 text-[#FAF8F5] border border-[#1B4332] flex items-center justify-center transition"
+        >
+          <Plus size={26} strokeWidth={2.5} />
+        </button>
+      )}
 
       {/* Notifications Sheet */}
       {showAlerts && (

@@ -10,7 +10,7 @@ import {
 } from '../db/schema';
 import { formatINR, toDecimal } from '../utils/currency';
 import { calculateLoanSummary } from '../utils/loan';
-import { getIsoDateInfo } from '../utils/cardDates';
+import { getIsoDateInfo, toLocalIsoDate } from '../utils/cardDates';
 import { compressIconFromUrl } from '../utils/iconCompress';
 import { ConfirmDialog } from './ConfirmDialog';
 import { FormSheet } from './FormSheet';
@@ -22,36 +22,49 @@ interface LoansEmiViewProps {
 }
 
 function addMonthsToDate(dateStr: string, monthsToAdd: number): string {
-  const d = new Date(dateStr + 'T00:00:00');
-  if (Number.isNaN(d.getTime())) return dateStr;
-  d.setMonth(d.getMonth() + monthsToAdd);
-  return d.toISOString().slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr);
+  if (!m) return dateStr;
+  const origYear = Number(m[1]);
+  const origMonth = Number(m[2]) - 1;
+  const origDay = Number(m[3]);
+  const totalMonths = origMonth + monthsToAdd;
+  const targetYear = origYear + Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const lastDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const clampedDay = Math.min(origDay, lastDay);
+  return toLocalIsoDate(new Date(targetYear, targetMonth, clampedDay));
 }
 
 function getLoanStats(loan: Account) {
   const principal = toDecimal(loan.principal ?? loan.balance);
   const owed = toDecimal(loan.balance);
   const emi = toDecimal(loan.monthlyEmi ?? '0');
-  const totalEmis = loan.tenureMonths ?? 1;
+  const totalEmis = Math.max(1, loan.tenureMonths ?? 1);
   const paidAmount = Decimal.max(0, principal.minus(owed));
-  const balancePaidEmis = emi.greaterThan(0)
-    ? Math.min(totalEmis, Math.floor(paidAmount.div(emi).toNumber()))
-    : 0;
+  const balancePaidEmis = owed.lessThanOrEqualTo(0)
+    ? totalEmis
+    : emi.greaterThan(0)
+      ? Math.min(totalEmis, paidAmount.div(emi).plus(0.01).floor().toNumber())
+      : 0;
 
-  // Respect the loan date system: count EMIs whose scheduled due date is on or before today.
-  const todayStr = new Date().toISOString().slice(0, 10);
-  let elapsedEmis = 0;
+  // Count back EMIs whose due date is more than 1 month ago as already paid
+  // (e.g., on 28 Dec: 15 Nov -> 1 paid, 4 May -> 7 paid, 3 Jan next year -> 0 paid)
+  const now = new Date();
+  const oneMonthAgoIso = toLocalIsoDate(
+    new Date(now.getFullYear(), now.getMonth() - 1, now.getDate())
+  );
+  let backPaidEmis = 0;
   if (loan.firstEmiDate) {
     for (let i = 0; i < totalEmis; i++) {
-      if (addMonthsToDate(loan.firstEmiDate, i) <= todayStr) {
-        elapsedEmis += 1;
+      if (addMonthsToDate(loan.firstEmiDate, i) <= oneMonthAgoIso) {
+        backPaidEmis += 1;
       } else {
         break;
       }
     }
   }
 
-  const paidEmis = Math.min(totalEmis, Math.max(balancePaidEmis, elapsedEmis));
+  const paidEmis = Math.min(totalEmis, Math.max(balancePaidEmis, backPaidEmis));
   const progressPct = totalEmis > 0 ? Math.min(100, Math.round((paidEmis / totalEmis) * 100)) : 0;
   const nextEmiDate =
     paidEmis >= totalEmis
@@ -394,14 +407,18 @@ export function LoansEmiView({ accounts, onBack }: LoansEmiViewProps) {
     let rem = stats.principal;
     for (let i = 1; i <= stats.totalEmis; i++) {
       const interestPart = rem.times(r);
-      const principalPart = Decimal.min(rem, Decimal.max(0, stats.emi.minus(interestPart)));
+      const principalPart =
+        i === stats.totalEmis
+          ? rem
+          : Decimal.min(rem, Decimal.max(0, stats.emi.minus(interestPart)));
+      const rowEmi = i === stats.totalEmis ? principalPart.plus(interestPart) : stats.emi;
       rem = Decimal.max(0, rem.minus(principalPart));
       scheduleRows.push({
         idx: i,
         date: selectedLoan.firstEmiDate
           ? addMonthsToDate(selectedLoan.firstEmiDate, i - 1)
           : `Month ${i}`,
-        emi: stats.emi,
+        emi: rowEmi,
         principalPart,
         interestPart,
         remaining: rem,

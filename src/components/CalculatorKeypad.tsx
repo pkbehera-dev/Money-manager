@@ -119,10 +119,25 @@ export function CalculatorKeypad({ isOpen, value, onChange, onClose }: Calculato
   useEffect(() => {
     if (!isOpen) return;
     window.dispatchEvent(new CustomEvent('mm-keypad-toggle', { detail: true }));
+
+    // Dismiss custom keypad immediately if user taps any native text/date/select input
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      const tag = target.tagName;
+      const isReadOnlyInput =
+        tag === 'INPUT' && (target as HTMLInputElement).readOnly;
+      if ((tag === 'INPUT' && !isReadOnlyInput) || tag === 'TEXTAREA' || tag === 'SELECT') {
+        onClose();
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+
     return () => {
+      document.removeEventListener('focusin', onFocusIn);
       window.dispatchEvent(new CustomEvent('mm-keypad-toggle', { detail: false }));
     };
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (isOpen && !wasOpenRef.current) {

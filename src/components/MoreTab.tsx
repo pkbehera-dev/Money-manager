@@ -102,7 +102,7 @@ interface MoreTabProps {
   onSelectAccount?: (accountId: number) => void;
 }
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.2.1';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.3.0';
 const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'local';
 const LAST_UPDATED_LABEL = (() => {
   if (typeof __BUILD_TIME__ === 'undefined' || !__BUILD_TIME__) return 'Unknown';
@@ -246,6 +246,7 @@ export function MoreTab({
     return (
       <AccountsCardsView
         accounts={accounts}
+        transactions={transactions}
         onBack={() => setSection('menu')}
         onSelectAccount={onSelectAccount}
       />
