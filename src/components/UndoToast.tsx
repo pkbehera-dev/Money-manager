@@ -4,15 +4,34 @@ import { RotateCcw, X } from 'lucide-react';
 interface UndoToastPayload {
   id: number;
   message: string;
-  onUndo: () => Promise<void> | void;
+  tone?: 'default' | 'error';
+  onUndo?: () => Promise<void> | void;
+  durationMs: number;
 }
 
 const EVENT_NAME = 'mm-undo-toast';
-const DURATION_MS = 5000;
+const UNDO_DURATION_MS = 5000;
+const TOAST_DURATION_MS = 3000;
 
 export function showUndoToast(message: string, onUndo: () => Promise<void> | void): void {
   if (typeof window === 'undefined') return;
-  const payload: UndoToastPayload = { id: Date.now(), message, onUndo };
+  const payload: UndoToastPayload = {
+    id: Date.now(),
+    message,
+    onUndo,
+    durationMs: UNDO_DURATION_MS,
+  };
+  window.dispatchEvent(new CustomEvent<UndoToastPayload>(EVENT_NAME, { detail: payload }));
+}
+
+export function showToast(message: string, tone: 'default' | 'error' = 'default'): void {
+  if (typeof window === 'undefined') return;
+  const payload: UndoToastPayload = {
+    id: Date.now(),
+    message,
+    tone,
+    durationMs: TOAST_DURATION_MS,
+  };
   window.dispatchEvent(new CustomEvent<UndoToastPayload>(EVENT_NAME, { detail: payload }));
 }
 
@@ -36,6 +55,7 @@ export function UndoToastHost() {
   useEffect(() => {
     const onEvent = (e: Event) => {
       const detail = (e as CustomEvent<UndoToastPayload>).detail;
+      const dur = detail.durationMs ?? UNDO_DURATION_MS;
       clearTimers();
       setToast(detail);
       setProgress(100);
@@ -43,9 +63,9 @@ export function UndoToastHost() {
       const start = performance.now();
       const tick = (now: number) => {
         const elapsed = now - start;
-        const next = Math.max(0, 100 - (elapsed / DURATION_MS) * 100);
+        const next = Math.max(0, 100 - (elapsed / dur) * 100);
         setProgress(next);
-        if (elapsed < DURATION_MS) {
+        if (elapsed < dur) {
           rafRef.current = window.requestAnimationFrame(tick);
         }
       };
@@ -53,7 +73,7 @@ export function UndoToastHost() {
 
       timerRef.current = window.setTimeout(() => {
         setToast(null);
-      }, DURATION_MS);
+      }, dur);
     };
 
     window.addEventListener(EVENT_NAME, onEvent);
@@ -65,41 +85,51 @@ export function UndoToastHost() {
 
   if (!toast) return null;
 
+  const isError = toast.tone === 'error';
+
   return (
-    <div className="fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-[65] flex justify-center px-4 pointer-events-none">
-      <div className="pointer-events-auto relative w-full max-w-sm rounded-2xl bg-[#1C1917] text-[#FAF8F5] border border-[#292524] overflow-hidden shadow-lg animate-slide-up">
+    <div className="fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-[65] flex justify-center px-4 pointer-events-none">
+      <div
+        className={`pointer-events-auto relative w-full max-w-sm rounded-2xl border overflow-hidden shadow-lg animate-slide-up ${
+          isError
+            ? 'bg-[#C2410C] text-[#FAF8F5] border-[#9A3412]'
+            : 'bg-[#1C1917] text-[#FAF8F5] border-[#292524]'
+        }`}
+      >
         <div className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-          <p className="text-xs font-medium truncate">{toast.message}</p>
+          <p className="text-xs font-medium break-words min-w-0 flex-1">{toast.message}</p>
           <div className="flex items-center gap-1 shrink-0">
+            {toast.onUndo && (
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = toast.onUndo;
+                  clearTimers();
+                  setToast(null);
+                  void fn?.();
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF8F5]/15 hover:bg-[#FAF8F5]/25 text-[#34D399] text-xs font-semibold active:scale-95 transition"
+              >
+                <RotateCcw size={12} />
+                Undo
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
-                const fn = toast.onUndo;
-                clearTimers();
-                setToast(null);
-                void fn();
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FAF8F5]/15 hover:bg-[#FAF8F5]/25 text-[#34D399] text-xs font-semibold active:scale-95 transition"
-            >
-              <RotateCcw size={12} />
-              Undo
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 clearTimers();
                 setToast(null);
               }}
-              aria-label="Close"
-              className="p-1 rounded-lg text-[#FAF8F5]/60 hover:text-[#FAF8F5] hover:bg-[#FAF8F5]/10"
+              aria-label="Dismiss"
+              className="p-1 rounded-lg text-[#FAF8F5]/70 hover:text-[#FAF8F5] hover:bg-[#FAF8F5]/10"
             >
               <X size={14} />
             </button>
           </div>
         </div>
-        <div className="h-[2px] w-full bg-[#FAF8F5]/10">
+        <div className="h-0.5 w-full bg-[#FAF8F5]/15">
           <div
-            className="h-full bg-[#34D399]"
+            className={`h-full transition-none ${isError ? 'bg-[#FAF8F5]/70' : 'bg-[#34D399]'}`}
             style={{ width: `${progress}%` }}
           />
         </div>

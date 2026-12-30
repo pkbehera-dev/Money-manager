@@ -16,6 +16,7 @@ import {
   Percent,
   PieChart,
   Plus,
+  RefreshCw,
   Settings,
   Share2,
   ShieldCheck,
@@ -56,8 +57,16 @@ import { InvestmentsView } from './InvestmentsView';
 import { BudgetTab } from './BudgetTab';
 import { HelpFaqView } from './HelpFaqView';
 import { FormSheet } from './FormSheet';
-import { AmountInput } from './AmountInput';
 import { ConfirmDialog } from './ConfirmDialog';
+import { showToast } from './UndoToast';
+import {
+  applyAccent,
+  applyTheme,
+  getSavedAccent,
+  getSavedTheme,
+  type AppAccent,
+  type AppTheme,
+} from '../utils/theme';
 import {
   clearPinLock,
   hasPinLock,
@@ -67,8 +76,16 @@ import {
   setBiometricEnabled,
 } from './AppLockGate';
 import { Share } from '@capacitor/share';
-import { requestNativeNotificationPermission, syncNativeReminderNotification } from '../utils/nativeNotifications';
+import {
+  requestNativeNotificationPermission,
+  sendTestNativeNotification,
+  syncNativeReminderNotification,
+} from '../utils/nativeNotifications';
 import { hapticTap } from '../utils/haptics';
+import {
+  checkForLatestApkUpdate,
+  type UpdateCheckStatus,
+} from '../utils/appUpdater';
 import {
   getAlertPreferences,
   getLastBackupInfo,
@@ -102,7 +119,7 @@ interface MoreTabProps {
   onSelectAccount?: (accountId: number) => void;
 }
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.3.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.4.0';
 const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'local';
 const LAST_UPDATED_LABEL = (() => {
   if (typeof __BUILD_TIME__ === 'undefined' || !__BUILD_TIME__) return 'Unknown';
@@ -148,14 +165,16 @@ export function MoreTab({
   // Settings / Backup state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingBackup, setPendingBackup] = useState<BackupPayload | null>(null);
-  const [statusMsg, setStatusMsg] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
   const [confirmErase, setConfirmErase] = useState(false);
   const [confirmLoadSample, setConfirmLoadSample] = useState(false);
   const [pinEnabled, setPinEnabled] = useState<boolean>(() => hasPinLock());
   const [biometricEnabled, setBiometricEnabledState] = useState<boolean>(() => isBiometricEnabled());
   const [pinInput, setPinInput] = useState('');
   const [showPinSheet, setShowPinSheet] = useState(false);
+  const [theme, setTheme] = useState<AppTheme>(() => getSavedTheme());
+  const [accent, setAccent] = useState<AppAccent>(() => getSavedAccent());
+  const [updateStatus, setUpdateStatus] = useState<UpdateCheckStatus>({ state: 'idle' });
+  const [testNotifMsg, setTestNotifMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [alertPrefs, setAlertPrefs] = useState<AlertPreferences>(() => getAlertPreferences());
   const [backupTick, setBackupTick] = useState(0);
   const backupInfo = getLastBackupInfo();
@@ -199,29 +218,25 @@ export function MoreTab({
   };
 
   const handleExport = async () => {
-    setErrorMsg('');
-    setStatusMsg('');
     const payload = await exportBackupJSON();
     await downloadBackupFile(payload);
     markBackupCompleted();
-    setStatusMsg('Backup exported successfully.');
+    showToast('Backup exported successfully.');
   };
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    setErrorMsg('');
-    setStatusMsg('');
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
       if (!validateBackupPayload(parsed)) {
-        setErrorMsg('Invalid backup file format or unsupported schema.');
+        showToast('Invalid backup file format or unsupported schema.', 'error');
         return;
       }
       setPendingBackup(parsed);
     } catch {
-      setErrorMsg('Could not parse JSON file.');
+      showToast('Could not parse JSON file.', 'error');
     } finally {
       e.target.value = '';
     }
@@ -231,14 +246,14 @@ export function MoreTab({
     if (!pendingBackup) return;
     try {
       await importBackupData(pendingBackup, mode);
-      setStatusMsg(
+      showToast(
         mode === 'replace'
           ? 'Backup restored (replaced existing data).'
           : 'Backup merged with existing data.'
       );
       setPendingBackup(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Import failed.');
+      showToast(err instanceof Error ? err.message : 'Import failed.', 'error');
     }
   };
 
@@ -474,11 +489,28 @@ export function MoreTab({
     const handleToggleAndroidReminder = async () => {
       const nextEnabled = !alertPrefs.browserAlertsEnabled;
       if (nextEnabled) {
-        await requestNativeNotificationPermission();
+        const granted = await requestNativeNotificationPermission();
+        if (!granted) {
+          setTestNotifMsg({
+            ok: false,
+            text: 'Permission denied. Enable Notifications in Android Settings → Apps → Money Manager.',
+          });
+        }
       }
-      updatePrefs({ browserAlertsEnabled: nextEnabled });
+      const nextPrefs = { ...alertPrefs, browserAlertsEnabled: nextEnabled };
+      updatePrefs(nextPrefs);
       const alerts = await scanAllAlerts();
-      await syncNativeReminderNotification(alerts, nextEnabled);
+      await syncNativeReminderNotification(alerts, nextEnabled, nextPrefs.reminderTime || '09:00');
+    };
+
+    const handleReminderTimeChange = async (nextTime: string) => {
+      const safeTime = /^\d{2}:\d{2}$/.test(nextTime) ? nextTime : '09:00';
+      const nextPrefs = { ...alertPrefs, reminderTime: safeTime };
+      updatePrefs(nextPrefs);
+      if (nextPrefs.browserAlertsEnabled) {
+        const alerts = await scanAllAlerts();
+        await syncNativeReminderNotification(alerts, true, safeTime);
+      }
     };
 
     return (
@@ -555,59 +587,65 @@ export function MoreTab({
           <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
             Android Notifications
           </p>
-          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#1C1917]">Daily 9 AM Reminder</p>
-              <p className="text-xs text-[#78716C]">
-                {alertPrefs.browserAlertsEnabled
-                  ? 'Scheduled offline for urgent EMIs, cards & bills'
-                  : 'Get a morning notification for upcoming dues'}
-              </p>
+          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[#1C1917]">Daily Reminder</p>
+                <p className="text-xs text-[#78716C]">
+                  {alertPrefs.browserAlertsEnabled
+                    ? `Scheduled daily at ${alertPrefs.reminderTime || '09:00'} (offline)`
+                    : 'Get a daily push notification for upcoming dues'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleToggleAndroidReminder()}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
+                  alertPrefs.browserAlertsEnabled
+                    ? 'bg-[#ECFDF5] border-[#15803D]/25 text-[#15803D]'
+                    : 'bg-[#F4F0EA] border-[#E8E3DC] text-[#78716C]'
+                }`}
+              >
+                {alertPrefs.browserAlertsEnabled ? 'On' : 'Off'}
+              </button>
             </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-[#E8E3DC]">
+              <label className="text-xs font-medium text-[#1C1917]">Reminder Time</label>
+              <input
+                type="time"
+                value={alertPrefs.reminderTime || '09:00'}
+                onChange={(e) => void handleReminderTimeChange(e.target.value)}
+                className="min-h-[38px] px-3 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-xs font-semibold text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
+              />
+            </div>
+
             <button
               type="button"
-              onClick={() => void handleToggleAndroidReminder()}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
-                alertPrefs.browserAlertsEnabled
-                  ? 'bg-[#ECFDF5] border-[#15803D]/25 text-[#15803D]'
-                  : 'bg-[#F4F0EA] border-[#E8E3DC] text-[#78716C]'
-              }`}
+              onClick={async () => {
+                hapticTap();
+                const res = await sendTestNativeNotification();
+                setTestNotifMsg({ ok: res.ok, text: res.message });
+              }}
+              className="min-h-[42px] w-full py-2 px-4 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-xs font-semibold text-[#1B4332] active:scale-[0.98] transition"
             >
-              {alertPrefs.browserAlertsEnabled ? 'On' : 'Off'}
+              Send Test Notification
             </button>
+
+            {testNotifMsg && (
+              <p
+                className={`text-xs rounded-xl px-3 py-2 border ${
+                  testNotifMsg.ok
+                    ? 'text-[#15803D] bg-[#ECFDF5] border-[#15803D]/20'
+                    : 'text-[#C2410C] bg-[#FFF7ED] border-[#C2410C]/20'
+                }`}
+              >
+                {testNotifMsg.text}
+              </p>
+            )}
           </div>
         </div>
 
-        {/* Category 3: Spending & Balance Thresholds */}
-        <div className="space-y-1.5">
-          <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
-            Custom Thresholds
-          </p>
-          <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
-            <div>
-              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
-                Minimum Balance Alert (₹)
-              </label>
-              <AmountInput
-                value={alertPrefs.minBalanceThreshold}
-                onChange={(val) => updatePrefs({ minBalanceThreshold: val })}
-                placeholder="e.g., 2000 (optional)"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-[#78716C] mb-1">
-                Large Expense Alert (₹)
-              </label>
-              <AmountInput
-                value={alertPrefs.largeExpenseThreshold}
-                onChange={(val) => updatePrefs({ largeExpenseThreshold: val })}
-                placeholder="e.g., 5000 (optional)"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-[#E8E3DC] text-sm text-[#1C1917] tabular-nums focus:outline-none focus:border-[#1B4332]"
-              />
-            </div>
-          </div>
-        </div>
       </div>
     );
   }
@@ -627,15 +665,83 @@ export function MoreTab({
           <h1 className="text-lg font-bold text-[#1C1917]">Settings</h1>
         </div>
 
-        {/* Appearance */}
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between">
-          <div>
-            <p className="text-sm font-semibold text-[#1C1917]">Appearance</p>
-            <p className="text-xs text-[#78716C]">Warm Paper & Tactile Minimalism</p>
+        {/* Appearance (White / Dark / AMOLED + 3 Accent Colors) */}
+        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3.5">
+          <div className="space-y-2">
+            <div>
+              <p className="text-sm font-semibold text-[#1C1917]">Appearance</p>
+              <p className="text-xs text-[#78716C]">
+                {theme === 'amoled'
+                  ? 'AMOLED Black (Pure #000000)'
+                  : theme === 'dark'
+                    ? 'Dark (Warm Charcoal)'
+                    : 'White (Warm Paper)'}
+              </p>
+            </div>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC]">
+              {(
+                [
+                  { id: 'light', label: 'White' },
+                  { id: 'dark', label: 'Dark' },
+                  { id: 'amoled', label: 'AMOLED' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    hapticTap();
+                    setTheme(opt.id);
+                    applyTheme(opt.id);
+                  }}
+                  className={`py-1.5 rounded-full text-xs font-semibold transition ${
+                    theme === opt.id
+                      ? 'bg-[#1B4332] text-[#FAF8F5]'
+                      : 'text-[#78716C] hover:text-[#1C1917]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <span className="px-2.5 py-1 rounded-full bg-[#F4F0EA] border border-[#E8E3DC] text-xs font-medium text-[#1B4332]">
-            Active
-          </span>
+
+          <div className="pt-3 border-t border-[#E8E3DC] space-y-2">
+            <p className="text-xs font-semibold text-[#1C1917]">Accent Color</p>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'forest', label: 'Forest', swatch: '#1B4332' },
+                  { id: 'navy', label: 'Navy', swatch: '#1E3A5F' },
+                  { id: 'slate', label: 'Slate', swatch: '#334155' },
+                ] as const
+              ).map((opt) => {
+                const active = accent === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      hapticTap();
+                      setAccent(opt.id);
+                      applyAccent(opt.id);
+                    }}
+                    className={`min-h-[40px] px-2.5 rounded-xl border flex items-center justify-center gap-2 text-xs font-semibold transition active:scale-[0.97] ${
+                      active
+                        ? 'bg-[#F4F0EA] border-[#1B4332] text-[#1C1917]'
+                        : 'bg-[#FAF8F5] border-[#E8E3DC] text-[#78716C]'
+                    }`}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0"
+                      style={{ backgroundColor: opt.swatch }}
+                    />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* App Lock (4-digit PIN) */}
@@ -659,7 +765,7 @@ export function MoreTab({
                 setBiometricEnabled(false);
                 setBiometricEnabledState(false);
                 setPinEnabled(false);
-                setStatusMsg('App Lock disabled.');
+                showToast('App Lock disabled.');
               } else {
                 setPinInput('');
                 setShowPinSheet(true);
@@ -695,18 +801,17 @@ export function MoreTab({
                 if (biometricEnabled) {
                   setBiometricEnabled(false);
                   setBiometricEnabledState(false);
-                  setStatusMsg('Fingerprint unlock disabled.');
+                  showToast('Fingerprint unlock disabled.');
                   return;
                 }
                 const available = await isBiometricAvailable();
                 if (!available) {
-                  setErrorMsg('No fingerprint or biometric sensor available on this device.');
+                  showToast('No fingerprint or biometric sensor available on this device.', 'error');
                   return;
                 }
                 setBiometricEnabled(true);
                 setBiometricEnabledState(true);
-                setErrorMsg('');
-                setStatusMsg('Fingerprint unlock enabled.');
+                showToast('Fingerprint unlock enabled.');
               }}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
                 biometricEnabled
@@ -719,38 +824,6 @@ export function MoreTab({
           </div>
         )}
 
-        {/* Daily Morning Reminder (Android Local Notifications) */}
-        <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#1C1917]">Daily 9 AM Reminder</p>
-            <p className="text-xs text-[#78716C]">
-              Offline Android notification for upcoming EMIs &amp; bills.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={async () => {
-              const nextEnabled = !alertPrefs.browserAlertsEnabled;
-              if (nextEnabled) {
-                await requestNativeNotificationPermission();
-              }
-              const nextPrefs = { ...alertPrefs, browserAlertsEnabled: nextEnabled };
-              saveAlertPreferences(nextPrefs);
-              setAlertPrefs(nextPrefs);
-              const alerts = await scanAllAlerts();
-              await syncNativeReminderNotification(alerts, nextEnabled);
-              setStatusMsg(nextEnabled ? 'Daily reminder enabled.' : 'Daily reminder disabled.');
-            }}
-            className={`px-3 py-1.5 rounded-full text-xs font-semibold border shrink-0 ${
-              alertPrefs.browserAlertsEnabled
-                ? 'bg-[#ECFDF5] border-[#15803D]/25 text-[#15803D]'
-                : 'bg-[#F4F0EA] border-[#E8E3DC] text-[#78716C]'
-            }`}
-          >
-            {alertPrefs.browserAlertsEnabled ? 'On' : 'Off'}
-          </button>
-        </div>
-
         <FormSheet
           isOpen={showPinSheet}
           title="Set 4-Digit PIN"
@@ -759,15 +832,14 @@ export function MoreTab({
           onSubmit={async (e) => {
             e.preventDefault();
             if (!/^\d{4}$/.test(pinInput)) {
-              setErrorMsg('PIN must be exactly 4 digits.');
+              showToast('PIN must be exactly 4 digits.', 'error');
               return;
             }
             await savePinLock(pinInput);
             setPinEnabled(true);
             setShowPinSheet(false);
             setPinInput('');
-            setErrorMsg('');
-            setStatusMsg('App Lock PIN enabled.');
+            showToast('App Lock PIN enabled.');
           }}
         >
           <div className="space-y-2">
@@ -786,7 +858,7 @@ export function MoreTab({
           </div>
         </FormSheet>
 
-        {/* App Version & Releases */}
+        {/* App Version & Check for Update */}
         <div className="rounded-2xl bg-[#FFFFFF] border border-[#E8E3DC] p-4 space-y-3">
           <div>
             <p className="text-sm font-semibold text-[#1C1917]">App Version</p>
@@ -795,18 +867,73 @@ export function MoreTab({
             </p>
           </div>
 
-          <a
-            href="https://github.com/pkbehera-dev/Money-manager/releases"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="min-h-[44px] w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 text-[#FAF8F5] text-xs font-semibold active:scale-[0.98] transition"
-          >
-            <span>Check GitHub Releases</span>
-            <ExternalLink size={14} />
-          </a>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={updateStatus.state === 'checking'}
+              onClick={async () => {
+                hapticTap();
+                setUpdateStatus({ state: 'checking' });
+                const result = await checkForLatestApkUpdate(APP_VERSION);
+                setUpdateStatus(result);
+              }}
+              className="min-h-[44px] w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1B4332] hover:bg-[#1B4332]/90 disabled:opacity-60 text-[#FAF8F5] text-xs font-semibold active:scale-[0.98] transition"
+            >
+              <RefreshCw
+                size={14}
+                className={updateStatus.state === 'checking' ? 'animate-spin' : ''}
+              />
+              <span>
+                {updateStatus.state === 'checking' ? 'Checking...' : 'Check for Update'}
+              </span>
+            </button>
+
+            {(updateStatus.state === 'update_available' || updateStatus.state === 'downloading') &&
+            updateStatus.apkUrl ? (
+              <a
+                href={updateStatus.apkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  hapticTap();
+                  setUpdateStatus((prev) => ({
+                    ...prev,
+                    state: 'downloading',
+                    message: `Downloading ${prev.apkName ?? 'new APK'} — once finished, open your Downloads folder and tap it to install.`,
+                  }));
+                }}
+                className="min-h-[44px] w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#ECFDF5] border border-[#15803D]/25 text-[#15803D] text-xs font-semibold active:scale-[0.98] transition"
+              >
+                <Download size={14} />
+                <span>Download v{updateStatus.latestVersion} APK</span>
+              </a>
+            ) : (
+              <a
+                href="https://github.com/pkbehera-dev/Money-manager/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#F4F0EA] border border-[#E8E3DC] text-[#1C1917] text-xs font-semibold active:scale-[0.98] transition"
+              >
+                <span>GitHub Releases</span>
+                <ExternalLink size={14} />
+              </a>
+            )}
+          </div>
+
+          {updateStatus.message && (
+            <p
+              className={`text-xs rounded-xl px-3 py-2 border leading-relaxed ${
+                updateStatus.state === 'error'
+                  ? 'text-[#C2410C] bg-[#FFF7ED] border-[#C2410C]/20'
+                  : 'text-[#15803D] bg-[#ECFDF5] border-[#15803D]/20'
+              }`}
+            >
+              {updateStatus.message}
+            </p>
+          )}
 
           <p className="text-[11px] text-[#78716C]">
-            Runs 100% offline. Installing a newer APK keeps all your local data safely on this device.
+            Runs 100% offline. Only checks GitHub when you tap Check for Update. Installing a newer APK keeps all your local data safely on this device.
           </p>
         </div>
 
@@ -971,8 +1098,7 @@ export function MoreTab({
           onConfirm={async () => {
             await loadSampleData();
             setConfirmLoadSample(false);
-            setStatusMsg('Sample data loaded.');
-            setErrorMsg('');
+            showToast('Sample data loaded.');
           }}
           onCancel={() => setConfirmLoadSample(false)}
         />
@@ -985,22 +1111,10 @@ export function MoreTab({
           onConfirm={async () => {
             await eraseAllData();
             setConfirmErase(false);
-            setStatusMsg('All data erased.');
-            setErrorMsg('');
+            showToast('All data erased.');
           }}
           onCancel={() => setConfirmErase(false)}
         />
-
-        {statusMsg && (
-          <p className="text-xs text-[#15803D] bg-[#ECFDF5] border border-[#15803D]/20 rounded-lg px-3 py-2">
-            {statusMsg}
-          </p>
-        )}
-        {errorMsg && (
-          <p className="text-xs text-[#C2410C] bg-[#FFF7ED] border border-[#C2410C]/20 rounded-lg px-3 py-2">
-            {errorMsg}
-          </p>
-        )}
       </div>
     );
   }

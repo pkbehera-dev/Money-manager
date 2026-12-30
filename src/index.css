@@ -106,3 +106,176 @@
 .animate-pill-pop {
   animation: pillPop 180ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
+
+/* ============================================================
+   Dark Mode ("Black") — Warm Charcoal overrides for all screens
+   ============================================================ */
+html.theme-dark,
+html.theme-dark body {
+  background-color: #0f0e0d !important;
+  color: #f5f3ef !important;
+  color-scheme: dark;
+}
+
+/* Surfaces & canvases */
+html.theme-dark .bg-\[\#FAF8F5\],
+html.theme-dark .bg-\[\#FAF8F5\]\/95 {
+  background-color: #0f0e0d !important;
+}
+html.theme-dark .bg-\[\#FFFFFF\],
+html.theme-dark .bg-\[\#FFFFFF\]\/95 {
+  background-color: #1a1917 !important;
+}
+html.theme-dark .bg-\[\#F4F0EA\] {
+  background-color: #242220 !important;
+}
+html.theme-dark .bg-\[\#ECFDF5\],
+html.theme-dark .bg-\[\#ECFDF5\]\/60 {
+  background-color: #112a1f !important;
+}
+html.theme-dark .bg-\[\#FFF7ED\],
+html.theme-dark .bg-\[\#FFF7ED\]\/80 {
+  background-color: #2c1911 !important;
+}
+
+/* Hover / subtle states */
+html.theme-dark .hover\:bg-\[\#FAF8F5\]:hover {
+  background-color: #242220 !important;
+}
+html.theme-dark .hover\:bg-\[\#F4F0EA\]:hover {
+  background-color: #2c2926 !important;
+}
+
+/* Borders & dividers */
+html.theme-dark .border-\[\#E8E3DC\],
+html.theme-dark .border-\[\#E8E3DC\]\/80,
+html.theme-dark .divide-\[\#E8E3DC\] > :not(:first-child) {
+  border-color: #2f2c29 !important;
+}
+
+/* Typography */
+html.theme-dark .text-\[\#1C1917\] {
+  color: #f5f3ef !important;
+}
+html.theme-dark .text-\[\#78716C\] {
+  color: #a8a29e !important;
+}
+html.theme-dark .text-\[\#A8A29E\] {
+  color: #78716c !important;
+}
+html.theme-dark .text-\[\#1B4332\] {
+  color: #52b788 !important;
+}
+html.theme-dark .text-\[\#15803D\] {
+  color: #4ade80 !important;
+}
+html.theme-dark .text-\[\#C2410C\] {
+  color: #fb923c !important;
+}
+html.theme-dark .text-\[\#B45309\] {
+  color: #fbbf24 !important;
+}
+html.theme-dark .placeholder\:text-\[\#78716C\]::placeholder {
+  color: #78716c !important;
+}
+
+/* Form controls */
+html.theme-dark input,
+html.theme-dark select,
+html.theme-dark textarea {
+  color-scheme: dark;
+}
+
+/* Keep primary emerald buttons crisp with light text */
+html.theme-dark .bg-\[\#1B4332\] {
+  background-color: #2d6a4f !important;
+}
+html.theme-dark .bg-\[\#1B4332\] .text-\[\#FAF8F5\],
+html.theme-dark .bg-\[\#1B4332\].text-\[\#FAF8F5\] {
+  color: #f5f3ef !important;
+}
+html.theme-dark .bg-\[\#C2410C\].text-\[\#FAF8F5\],
+html.theme-dark .bg-\[\#C2410C\].text-white {
+  color: #ffffff !important;
+}
+
+/* Dark theme subtle tweak for toast */
+html.theme-dark .bg-\[\#1C1917\].text-\[\#FAF8F5\] {
+  background-color: #292524 !important;
+  color: #f5f3ef !important;
+}
+
+/* ============================================================
+   AMOLED Black (#000000 pure black canvas for OLED screens)
+   ============================================================ */
+html.theme-amoled,
+html.theme-amoled body,
+html.theme-amoled .bg-\[\#FAF8F5\],
+html.theme-amoled .bg-\[\#FAF8F5\]\/95 {
+  background-color: #000000 !important;
+}
+html.theme-amoled .bg-\[\#FFFFFF\],
+html.theme-amoled .bg-\[\#FFFFFF\]\/95 {
+  background-color: #0a0a0a !important;
+}
+html.theme-amoled .bg-\[\#F4F0EA\] {
+  background-color: #141414 !important;
+}
+html.theme-amoled .border-\[\#E8E3DC\],
+html.theme-amoled .border-\[\#E8E3DC\]\/80,
+html.theme-amoled .divide-\[\#E8E3DC\] > :not(:first-child) {
+  border-color: #1f1f1f !important;
+}
+html.theme-amoled .hover\:bg-\[\#FAF8F5\]:hover,
+html.theme-amoled .hover\:bg-\[\#F4F0EA\]:hover {
+  background-color: #1a1a1a !important;
+}
+
+/* ============================================================
+   Accent Colors (Forest, Navy, Slate) — work across all 3 themes
+   ============================================================ */
+html.accent-navy .bg-\[\#1B4332\] {
+  background-color: #1e3a5f !important;
+}
+html.accent-navy .text-\[\#1B4332\] {
+  color: #1e3a5f !important;
+}
+html.accent-navy .border-\[\#1B4332\],
+html.accent-navy .focus\:border-\[\#1B4332\]:focus,
+html.accent-navy .focus-within\:border-\[\#1B4332\]:focus-within {
+  border-color: #1e3a5f !important;
+}
+html.theme-dark.accent-navy .bg-\[\#1B4332\] {
+  background-color: #2563eb !important;
+}
+html.theme-dark.accent-navy .text-\[\#1B4332\] {
+  color: #60a5fa !important;
+}
+html.theme-dark.accent-navy .border-\[\#1B4332\],
+html.theme-dark.accent-navy .focus\:border-\[\#1B4332\]:focus,
+html.theme-dark.accent-navy .focus-within\:border-\[\#1B4332\]:focus-within {
+  border-color: #3b82f6 !important;
+}
+
+html.accent-slate .bg-\[\#1B4332\] {
+  background-color: #334155 !important;
+}
+html.accent-slate .text-\[\#1B4332\] {
+  color: #334155 !important;
+}
+html.accent-slate .border-\[\#1B4332\],
+html.accent-slate .focus\:border-\[\#1B4332\]:focus,
+html.accent-slate .focus-within\:border-\[\#1B4332\]:focus-within {
+  border-color: #334155 !important;
+}
+html.theme-dark.accent-slate .bg-\[\#1B4332\] {
+  background-color: #475569 !important;
+}
+html.theme-dark.accent-slate .text-\[\#1B4332\] {
+  color: #cbd5e1 !important;
+}
+html.theme-dark.accent-slate .border-\[\#1B4332\],
+html.theme-dark.accent-slate .focus\:border-\[\#1B4332\]:focus,
+html.theme-dark.accent-slate .focus-within\:border-\[\#1B4332\]:focus-within {
+  border-color: #64748b !important;
+}

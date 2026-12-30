@@ -24,11 +24,11 @@ const GITHUB_REPO = 'https://github.com/pkbehera-dev/Money-manager';
 const SUPPORT_EMAIL = 'hello@pkbehera.in';
 
 const WHATS_NEW_ITEMS = [
-  'Last 7 Days Spending bar chart & compact Income / Expense / Safe Today cards with % vs last month.',
-  'Daily, Weekly, Monthly & Yearly budgets with per-budget insights (unbudgeted categories hidden).',
-  'Credit Card Statement vs Unbilled split — post-statement purchases roll to next statement & sync with Safe Today.',
-  'Fixed EMI 1-day-early dates, >1-month back-EMI paid count, and 0% EMI final schedule row accuracy.',
-  'Fixed Quick Add "credit card" expense bug & smarter note extraction, keyboard overlap, and FAB hiding.',
+  'Appearance themes: White (Warm Paper), Dark (Warm Charcoal), and AMOLED Black (#000000) with Android Status Bar sync.',
+  '3 Accent Colors: Forest, Navy, and Slate working across every theme.',
+  'In-app Check for Update & Download APK button in More → Settings → App Version.',
+  'Fixed Android push notifications (custom Reminder Time + Send Test Notification), floating toasts & Quick Add + button.',
+  'Excluded unbilled credit card spends from due alerts and split NERO AI "budgets" vs "goals" replies.',
 ];
 
 const FAQ_ITEMS = [
@@ -153,7 +153,7 @@ export function HelpFaqView({
           <section className="space-y-1">
             <h2 className="text-sm font-semibold text-[#1C1917]">7. Offline Operation</h2>
             <p className="text-[#78716C]">
-              All app code and assets are bundled directly inside the Android application so it operates fully offline. External links (GitHub Releases, Issues, pkbehera.in, and Share) open only when you explicitly tap them. No personal financial records are ever transmitted over the network.
+              All app code and assets are bundled directly inside the Android application so it operates fully offline. Optional update checks (GitHub API) and external links (GitHub Releases, Issues, pkbehera.in, and Share) run only when you explicitly tap them. No personal financial records are ever transmitted over the network.
             </p>
           </section>
 
@@ -172,7 +172,7 @@ export function HelpFaqView({
           </section>
 
           <p className="text-[11px] text-[#78716C] pt-2 border-t border-[#E8E3DC] tabular-nums">
-            Effective date: 28 Dec 2026 • App v{appVersion} ({buildCommit})
+            Effective date: 30 Dec 2026 • App v{appVersion} ({buildCommit})
           </p>
         </div>
       </div>

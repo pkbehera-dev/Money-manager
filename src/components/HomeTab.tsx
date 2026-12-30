@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   AlertCircle,
@@ -146,6 +146,7 @@ export function HomeTab({
   const [quickFocused, setQuickFocused] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [quickFeedback, setQuickFeedback] = useState<{ text: string; ok: boolean } | null>(null);
+  const quickInputRef = useRef<HTMLInputElement | null>(null);
   const budgets = useLiveQuery(() => db.budgets.toArray(), [], []);
 
   useEffect(() => {
@@ -494,6 +495,8 @@ export function HomeTab({
                     note: parsed.note || undefined,
                   });
                   setQuickInput('');
+                  setQuickFocused(false);
+                  quickInputRef.current?.blur();
                   setQuickFeedback({ text: `Logged: ${parsed.summary}`, ok: true });
                   window.setTimeout(() => setQuickFeedback(null), 3500);
                 } catch (err) {
@@ -507,6 +510,7 @@ export function HomeTab({
             >
               <Sparkles size={16} className="text-[#1B4332] shrink-0" />
               <input
+                ref={quickInputRef}
                 type="text"
                 placeholder='Quick add: "180 lunch upi" or "500 hdfc to axis"'
                 value={quickInput}

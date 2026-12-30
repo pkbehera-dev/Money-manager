@@ -108,7 +108,9 @@ export function App() {
     const prefs = getAlertPreferences();
     if (!prefs.browserAlertsEnabled) return;
     scanAllAlerts()
-      .then((alerts) => syncNativeReminderNotification(alerts, true))
+      .then((alerts) =>
+        syncNativeReminderNotification(alerts, true, prefs.reminderTime || '09:00')
+      )
       .catch(() => {});
   }, []);
 

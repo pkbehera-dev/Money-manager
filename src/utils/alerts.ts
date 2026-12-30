@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import { db, type RecurringFrequency } from '../db/schema';
 import { formatINR, toDecimal } from './currency';
+import { getCreditCardBillSplit } from './cardDates';
 
 export type AlertTier = 'critical' | 'upcoming' | 'reminder';
 export type AlertActionType = 'pay_emi' | 'update_nav' | 'export_backup' | 'view_budgets' | 'view_accounts';
@@ -47,6 +48,7 @@ export interface AlertPreferences {
   minBalanceThreshold: string;
   largeExpenseThreshold: string;
   browserAlertsEnabled: boolean;
+  reminderTime: string; // HH:mm (24-hour)
 }
 
 const PREFS_KEY = 'mm_alert_prefs';
@@ -60,6 +62,7 @@ export const DEFAULT_ALERT_PREFS: AlertPreferences = {
   minBalanceThreshold: '',
   largeExpenseThreshold: '',
   browserAlertsEnabled: false,
+  reminderTime: '09:00',
 };
 
 export function getAlertPreferences(): AlertPreferences {
@@ -206,27 +209,35 @@ export async function scanAllAlerts(): Promise<SmartAlert[]> {
       }
 
       if (acc.dueDate && bal.greaterThan(0)) {
-        const days = daysUntilDayOfMonth(acc.dueDate, now);
-        if ([7, 3, 1, 0].includes(days)) {
-          alerts.push({
-            id: `cc-due-${acc.id}-${currentMonth}-${days}`,
-            tier: 'upcoming',
-            title: `Card Bill Due${days === 0 ? ' Today' : ` in ${days}d`}: ${acc.name}`,
-            detail: `${formatINR(bal)} due on ${acc.dueDate}th.`,
-            actionLabel: 'View Accounts',
-            actionType: 'view_accounts',
-          });
-        }
-        if (days <= 7 && liquidBalance.lessThan(bal)) {
-          const shortfall = bal.minus(liquidBalance);
-          alerts.push({
-            id: `cc-shortfall-${acc.id}-${currentMonth}`,
-            tier: 'critical',
-            title: `Insufficient Balance for ${acc.name}`,
-            detail: `Shortfall of ${formatINR(shortfall)} for upcoming ${formatINR(bal)} bill.`,
-            actionLabel: 'View Accounts',
-            actionType: 'view_accounts',
-          });
+        const split = getCreditCardBillSplit(acc, transactions, now);
+        const billDue = split.currentBillDue;
+        if (billDue.greaterThan(0)) {
+          const days = daysUntilDayOfMonth(acc.dueDate, now);
+          if ([7, 3, 1, 0].includes(days)) {
+            alerts.push({
+              id: `cc-due-${acc.id}-${currentMonth}-${days}`,
+              tier: 'upcoming',
+              title: `Card Bill Due${days === 0 ? ' Today' : ` in ${days}d`}: ${acc.name}`,
+              detail: `${formatINR(billDue)} due on ${acc.dueDate}th.${
+                split.unbilledAmount.greaterThan(0)
+                  ? ` (${formatINR(split.unbilledAmount)} unbilled for next stmt)`
+                  : ''
+              }`,
+              actionLabel: 'View Accounts',
+              actionType: 'view_accounts',
+            });
+          }
+          if (days <= 7 && liquidBalance.lessThan(billDue)) {
+            const shortfall = billDue.minus(liquidBalance);
+            alerts.push({
+              id: `cc-shortfall-${acc.id}-${currentMonth}`,
+              tier: 'critical',
+              title: `Insufficient Balance for ${acc.name}`,
+              detail: `Shortfall of ${formatINR(shortfall)} for upcoming ${formatINR(billDue)} bill.`,
+              actionLabel: 'View Accounts',
+              actionType: 'view_accounts',
+            });
+          }
         }
       }
     }

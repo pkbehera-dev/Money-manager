@@ -1002,20 +1002,107 @@ export async function askNero(rawQuery: string): Promise<NeroReply> {
   }
 
   if (bestIntent === 'budgets_goals') {
+    const wantBudgets = /\b(budget|budgets)\b/.test(q);
+    const wantGoals = /\b(goal|goals)\b/.test(q);
     const activeGoals = goals.filter((g) => g.status !== 'completed');
+
+    // Compute per-budget metrics using each budget's period
+    const budgetRows: NeroMetric[] = budgets.map((b) => {
+      const catName = catMap.get(b.categoryId)?.name ?? 'Category';
+      const period = b.period ?? 'Monthly';
+      const nowD = new Date();
+      const todayIso = toLocalIsoDate(nowD);
+      let spent = new Decimal(0);
+      if (period === 'Daily') {
+        spent = transactions
+          .filter((t) => t.type === 'Expense' && t.categoryId === b.categoryId && t.date === todayIso)
+          .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+      } else if (period === 'Weekly') {
+        const dow = (nowD.getDay() + 6) % 7;
+        const start = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - dow);
+        const startIso = toLocalIsoDate(start);
+        spent = transactions
+          .filter((t) => t.type === 'Expense' && t.categoryId === b.categoryId && t.date >= startIso && t.date <= todayIso)
+          .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+      } else if (period === 'Yearly') {
+        const yr = String(nowD.getFullYear());
+        spent = transactions
+          .filter((t) => t.type === 'Expense' && t.categoryId === b.categoryId && t.date.startsWith(yr))
+          .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+      } else {
+        const mKey = todayIso.slice(0, 7);
+        spent = transactions
+          .filter((t) => t.type === 'Expense' && t.categoryId === b.categoryId && t.date.startsWith(mKey))
+          .reduce((s, t) => s.plus(toDecimal(t.amount)), new Decimal(0));
+      }
+      const limit = toDecimal(b.limit);
+      const pct = limit.greaterThan(0) ? spent.div(limit).times(100).toDecimalPlaces(0).toNumber() : 0;
+      const isOver = spent.greaterThan(limit);
+      return {
+        label: `${catName} (${period} • ${pct}%)`,
+        value: `${formatINR(spent)} / ${formatINR(limit)}`,
+        tone: isOver ? ('terracotta' as const) : pct >= 80 ? ('default' as const) : ('emerald' as const),
+      };
+    });
+
+    if (wantBudgets && !wantGoals) {
+      if (budgets.length === 0) {
+        return {
+          title: 'No Budgets Set Yet',
+          summary: 'Set Daily, Weekly, Monthly, or Yearly category limits in More → Budgets & Goals.',
+          suggestions: ['Goals', 'Safe today', 'Am I in a good state?'],
+        };
+      }
+      return {
+        title: `Budgets (${budgets.length})`,
+        summary: `Tracking ${budgets.length} active category budget${budgets.length === 1 ? '' : 's'}.`,
+        metrics: budgetRows.slice(0, 8),
+        suggestions: ['Goals', 'Safe today', 'Upcoming bills'],
+      };
+    }
+
+    if (wantGoals && !wantBudgets) {
+      if (activeGoals.length === 0) {
+        return {
+          title: 'No Active Goals',
+          summary: 'Create a savings goal in More → Budgets & Goals to track progress here.',
+          suggestions: ['Budgets', 'Investments', 'Net worth'],
+        };
+      }
+      const totalSaved = activeGoals.reduce((s, g) => s.plus(toDecimal(g.savedAmount)), new Decimal(0));
+      const totalTarget = activeGoals.reduce((s, g) => s.plus(toDecimal(g.targetAmount)), new Decimal(0));
+      return {
+        title: `Savings Goals (${activeGoals.length})`,
+        summary: `Saved ${formatINR(totalSaved)} of ${formatINR(totalTarget)}.`,
+        metrics: activeGoals.slice(0, 8).map((g) => {
+          const s = toDecimal(g.savedAmount);
+          const t = toDecimal(g.targetAmount);
+          const pct = t.greaterThan(0) ? s.div(t).times(100).toDecimalPlaces(0).toNumber() : 0;
+          return {
+            label: `${g.icon ? `${g.icon} ` : ''}${g.name} (${pct}%)`,
+            value: `${formatINR(s)} / ${formatINR(t)}`,
+            tone: pct >= 100 ? ('emerald' as const) : ('default' as const),
+          };
+        }),
+        suggestions: ['Budgets', 'Safe today', 'Net worth'],
+      };
+    }
+
     const totalSaved = activeGoals.reduce((s, g) => s.plus(toDecimal(g.savedAmount)), new Decimal(0));
     const totalTarget = activeGoals.reduce((s, g) => s.plus(toDecimal(g.targetAmount)), new Decimal(0));
     return {
       title: 'Budgets & Goals',
-      summary: `Tracking ${budgets.length} monthly budgets and ${activeGoals.length} active savings goals.`,
+      summary: `Tracking ${budgets.length} budget${budgets.length === 1 ? '' : 's'} and ${activeGoals.length} active goal${activeGoals.length === 1 ? '' : 's'}.`,
       metrics: [
+        ...budgetRows.slice(0, 4),
         { label: 'Goals Saved', value: `${formatINR(totalSaved)} / ${formatINR(totalTarget)}`, tone: 'emerald' },
-        ...activeGoals.slice(0, 5).map((g) => ({
+        ...activeGoals.slice(0, 3).map((g) => ({
           label: `${g.icon ? `${g.icon} ` : ''}${g.name}`,
           value: `${formatINR(g.savedAmount)} / ${formatINR(g.targetAmount)}`,
           tone: 'default' as const,
         })),
       ],
+      suggestions: ['Budgets', 'Goals', 'Safe today'],
     };
   }
 
