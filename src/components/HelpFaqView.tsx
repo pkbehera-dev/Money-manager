@@ -21,7 +21,7 @@ interface HelpFaqViewProps {
 }
 
 const GITHUB_REPO = 'https://github.com/pkbehera-dev/Money-manager';
-const SUPPORT_EMAIL = 'hello@pkbehera.in';
+const SUPPORT_EMAIL = 'hello@ipkb.in';
 
 const WHATS_NEW_ITEMS = [
   'Appearance themes: White (Warm Paper), Dark (Warm Charcoal), and AMOLED Black (#000000) with Android Status Bar sync.',
@@ -153,7 +153,7 @@ export function HelpFaqView({
           <section className="space-y-1">
             <h2 className="text-sm font-semibold text-[#1C1917]">7. Offline Operation</h2>
             <p className="text-[#78716C]">
-              All app code and assets are bundled directly inside the Android application so it operates fully offline. Optional update checks (GitHub API) and external links (GitHub Releases, Issues, pkbehera.in, and Share) run only when you explicitly tap them. No personal financial records are ever transmitted over the network.
+              All app code and assets are bundled directly inside the Android application so it operates fully offline. Optional update checks (GitHub API) and external links (GitHub Releases, Issues, ipkb.in, pkbehera.in, and Share) run only when you explicitly tap them. No personal financial records are ever transmitted over the network.
             </p>
           </section>
 
@@ -361,6 +361,18 @@ export function HelpFaqView({
           </a>
         </p>
         <p className="text-xs text-[#78716C]">for India 🇮🇳</p>
+        <p className="text-[11px] text-[#78716C]">
+          Part of the{' '}
+          <a
+            href="https://ipkb.in"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[#1B4332] underline decoration-[#E8E3DC] underline-offset-2"
+          >
+            ipkb.in
+          </a>{' '}
+          ecosystem
+        </p>
         <p className="text-[11px] text-[#A8A29E] tabular-nums pt-0.5">
           Money Manager · v{appVersion}
         </p>

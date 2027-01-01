@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'in.pkbehera.moneymanager',
+  appId: 'in.ipkb.moneymanager',
   appName: 'Money Manager',
   webDir: 'dist',
   backgroundColor: '#FAF8F5',

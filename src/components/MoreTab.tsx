@@ -119,7 +119,7 @@ interface MoreTabProps {
   onSelectAccount?: (accountId: number) => void;
 }
 
-const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.4.0';
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.4.1';
 const BUILD_COMMIT = typeof __BUILD_COMMIT__ !== 'undefined' ? __BUILD_COMMIT__ : 'local';
 const LAST_UPDATED_LABEL = (() => {
   if (typeof __BUILD_TIME__ === 'undefined' || !__BUILD_TIME__) return 'Unknown';
@@ -1227,6 +1227,18 @@ export function MoreTab({
           </a>
         </p>
         <p className="text-xs text-[#78716C]">for India 🇮🇳</p>
+        <p className="text-[11px] text-[#78716C]">
+          Part of the{' '}
+          <a
+            href="https://ipkb.in"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-[#1B4332] underline decoration-[#E8E3DC] underline-offset-2"
+          >
+            ipkb.in
+          </a>{' '}
+          ecosystem
+        </p>
         <p className="text-[11px] text-[#A8A29E] tabular-nums pt-0.5">
           Money Manager · v{APP_VERSION}
         </p>

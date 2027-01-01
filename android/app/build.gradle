@@ -13,13 +13,13 @@ def hasReleaseSigning = System.getenv("KEYSTORE_PATH") &&
     System.getenv("KEY_PASSWORD")
 
 android {
-    namespace = "in.pkbehera.moneymanager"
+    namespace = "in.ipkb.moneymanager"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "in.pkbehera.moneymanager"
+        applicationId "in.ipkb.moneymanager"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode (System.getenv("APP_VERSION_CODE")?.toInteger() ?: 6)
-        versionName (System.getenv("APP_VERSION_NAME") ?: "1.4.0")
+        versionCode (System.getenv("APP_VERSION_CODE")?.toInteger() ?: 7)
+        versionName (System.getenv("APP_VERSION_NAME") ?: "1.4.1")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'

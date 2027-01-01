@@ -992,7 +992,7 @@ export async function loadSampleData(): Promise<void> {
       });
       const dueDay = addDays(now, 4).getDate();
       const stmtDay = addDays(now, -10).getDate();
-      await db.accounts.add({
+      const axisCardId = await db.accounts.add({
         name: 'Axis Ace Card',
         type: 'Credit Card',
         last4: '9012',
@@ -1038,8 +1038,16 @@ export async function loadSampleData(): Promise<void> {
           pushTx({ type: 'Expense', amount: '9280.00', categoryId: loanEmiCat, accountId: hdfcId, payee: 'Home Renovation Loan', date: ym(m, firstEmiDay), time: '09:00', note: `EMI #${3 - m}` }, m * 100000 + 980);
         }
       }
+      // Rich last 7 days spending (lights up Dashboard 7-day chart & Daily/Weekly budgets)
+      pushTx({ type: 'Expense', amount: '420.00', categoryId: diningCat, accountId: walletId, payee: 'Swiggy', date: fmtDate(addDays(now, -6)), time: '13:15', note: 'Office lunch' }, 95);
+      pushTx({ type: 'Expense', amount: '890.00', categoryId: fuelCat, accountId: walletId, payee: 'HPCL Fuel', date: fmtDate(addDays(now, -5)), time: '09:10', note: 'Bike fuel' }, 90);
+      pushTx({ type: 'Expense', amount: '1250.00', categoryId: groceriesCat, accountId: hdfcId, payee: 'DMart', date: fmtDate(addDays(now, -4)), time: '19:00', note: 'Weekly veggies' }, 85);
       pushTx({ type: 'Expense', amount: '6500.00', categoryId: diningCat, accountId: hdfcId, payee: 'Taj Vivanta', date: fmtDate(addDays(now, -2)), time: '20:30', note: 'Family dinner' }, 50);
       pushTx({ type: 'Expense', amount: '1700.00', categoryId: groceriesCat, accountId: sbiId, payee: 'Reliance Fresh', date: fmtDate(addDays(now, -1)), time: '18:00', note: 'Pantry restock' }, 20);
+      pushTx({ type: 'Expense', amount: '180.00', categoryId: diningCat, accountId: walletId, payee: 'Chai Point', date: fmtDate(now), time: '10:30', note: 'Morning chai & snacks' }, 10);
+      // Post-statement UNBILLED credit card spends (shows Bill ₹24,500 • Unbilled ₹7,500)
+      pushTx({ type: 'Expense', amount: '4800.00', categoryId: utilCat, accountId: axisCardId, payee: 'Amazon India', date: fmtDate(addDays(now, -3)), time: '14:20', note: 'Home router (unbilled)' }, 40);
+      pushTx({ type: 'Expense', amount: '2700.00', categoryId: diningCat, accountId: axisCardId, payee: 'Zomato Gold', date: fmtDate(addDays(now, -1)), time: '21:05', note: 'Team dinner (unbilled)' }, 15);
       pushTx({ type: 'Transfer', amount: '5000.00', accountId: sbiId, toAccountId: hdfcId, date: fmtDate(addDays(now, -3)), time: '12:00', note: 'Internal transfer' }, 80);
 
       await db.transactions.bulkAdd(txs);
@@ -1050,6 +1058,7 @@ export async function loadSampleData(): Promise<void> {
         [walletId, toDecimal(0)],
       ]);
       for (const tx of txs) {
+        if (tx.accountId === axisCardId) continue; // Axis Ace balance already includes billed + unbilled
         const amt = toDecimal(tx.amount);
         if (tx.type === 'Income') {
           balMap.set(tx.accountId, (balMap.get(tx.accountId) ?? toDecimal(0)).plus(amt));
@@ -1064,12 +1073,13 @@ export async function loadSampleData(): Promise<void> {
       await db.accounts.update(sbiId, { balance: (balMap.get(sbiId) ?? toDecimal(0)).toFixed(2) });
       await db.accounts.update(walletId, { balance: (balMap.get(walletId) ?? toDecimal(0)).toFixed(2) });
 
+      // Showcase all 4 budget periods (Daily, Weekly, Monthly, Yearly)
       await db.budgets.bulkAdd([
-        { categoryId: groceriesCat, limit: '10000.00', updatedAt: Date.now() },
-        { categoryId: diningCat, limit: '8000.00', updatedAt: Date.now() },
-        { categoryId: utilCat, limit: '6000.00', updatedAt: Date.now() },
-        { categoryId: rentCat, limit: '25000.00', updatedAt: Date.now() },
-        { categoryId: fuelCat, limit: '5000.00', updatedAt: Date.now() },
+        { categoryId: diningCat, limit: '500.00', period: 'Daily', updatedAt: Date.now() },
+        { categoryId: groceriesCat, limit: '4000.00', period: 'Weekly', updatedAt: Date.now() },
+        { categoryId: utilCat, limit: '6000.00', period: 'Monthly', updatedAt: Date.now() },
+        { categoryId: rentCat, limit: '25000.00', period: 'Monthly', updatedAt: Date.now() },
+        { categoryId: fuelCat, limit: '24000.00', period: 'Yearly', updatedAt: Date.now() },
       ]);
 
       const staleDate = fmtDate(addDays(now, -35));
@@ -1120,16 +1130,57 @@ export async function loadSampleData(): Promise<void> {
           name: 'My EPF',
           investedAmount: '142000.00',
           currentValue: '142000.00',
-          balanceAsOf: ym(1, 28),
+          balanceAsOf: fmtDate(addDays(now, -2)),
           interestRate: '8.25',
           monthlyEmployee: '3600.00',
           monthlyEmployer: '3600.00',
+          epfHistory: [
+            {
+              date: fmtDate(addDays(now, -2)),
+              total: '142000.00',
+              employee: '3600.00',
+              employer: '3600.00',
+              totalDelta: '7200.00',
+              kind: 'balance',
+              updatedAt: Date.now() - 2 * 86400000,
+            },
+            {
+              date: ym(1, 28),
+              total: '134800.00',
+              employee: '3600.00',
+              employer: '3600.00',
+              totalDelta: '7600.00',
+              kind: 'both',
+              updatedAt: Date.now() - 32 * 86400000,
+            },
+            {
+              date: ym(2, 28),
+              total: '127200.00',
+              employee: '3200.00',
+              employer: '3200.00',
+              totalDelta: '0.00',
+              kind: 'initial',
+              updatedAt: Date.now() - 62 * 86400000,
+            },
+          ],
           createdAt: Date.now(),
           updatedAt: Date.now(),
         },
       ]);
 
       await db.recurring.bulkAdd([
+        {
+          type: 'Income',
+          name: 'Salary',
+          amount: '85000.00',
+          categoryId: salaryCat,
+          accountId: hdfcId,
+          frequency: 'Monthly',
+          nextDate: fmtDate(addDays(now, 14)),
+          autoExecute: false,
+          note: 'Monthly paycheck (powers Safe Today horizon)',
+          createdAt: Date.now(),
+        },
         {
           type: 'Expense',
           name: 'Netflix Premium',
@@ -1140,6 +1191,18 @@ export async function loadSampleData(): Promise<void> {
           nextDate: fmtDate(addDays(now, 3)),
           autoExecute: false,
           note: 'Monthly subscription',
+          createdAt: Date.now(),
+        },
+        {
+          type: 'Expense',
+          name: 'Airtel Fiber Broadband',
+          amount: '943.00',
+          categoryId: utilCat,
+          accountId: sbiId,
+          frequency: 'Monthly',
+          nextDate: fmtDate(addDays(now, 6)),
+          autoExecute: false,
+          note: 'Home internet bill',
           createdAt: Date.now(),
         },
       ]);

@@ -1,4 +1,4 @@
-package in.pkbehera.moneymanager;
+package in.ipkb.moneymanager;
 
 import android.graphics.Color;
 import android.os.Bundle;

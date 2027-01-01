@@ -13,6 +13,7 @@ import { NeroAiTab } from './components/NeroAiTab';
 import { TransactionModal } from './components/TransactionModal';
 import { AccountDetailView } from './components/AccountDetailView';
 import { UndoToastHost } from './components/UndoToast';
+import { MigrationNotice } from './components/MigrationNotice';
 import { AppLockGate, hasPinLock } from './components/AppLockGate';
 import { scanAllAlerts, getAlertPreferences } from './utils/alerts';
 import { syncNativeReminderNotification } from './utils/nativeNotifications';
@@ -433,6 +434,9 @@ export function App() {
       )}
 
       <UndoToastHost />
+      {!isLocked && (
+        <MigrationNotice onGoToSettings={() => goToMoreSection('settings')} />
+      )}
       {isLocked && <AppLockGate onUnlock={() => setIsLocked(false)} />}
 
       <TransactionModal
